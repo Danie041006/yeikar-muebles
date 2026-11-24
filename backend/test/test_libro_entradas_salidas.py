@@ -8,6 +8,8 @@ movimiento, costos, resumen por zona y filtros.
 Ejecutar:
     cd backend && venv/bin/python -m pytest test/test_libro_entradas_salidas.py -v
 """
+from datetime import timedelta
+
 from sqlalchemy import text
 
 import pytest
@@ -92,6 +94,35 @@ def test_libro_separa_entradas_salidas_y_zonas(client, db, cleaner):
     assert [f["tipo"] for f in solo_pintura["filas"]] == ["ENTRADA"]
     sin_resultados = _libro(client, "ENTRADAS", buscar="zzz_no_existe_9999")
     assert sin_resultados["filas"] == []
+
+
+def test_libro_limita_filas_sin_recortar_resumen_por_zona(client, db, cleaner):
+    material = crear_material(client, cleaner)
+    fecha = str(hoy_ve() - timedelta(days=1))
+    _movimiento(
+        client, cleaner, material["id"], "ENTRADA", 2,
+        costo_unitario=12.75, departamento="PINTURA", fecha=fecha,
+    )
+    _movimiento(
+        client, cleaner, material["id"], "ENTRADA", 1,
+        costo_unitario=6.25, departamento="EBANISTERIA", fecha=fecha,
+    )
+    registrar_inventario_de_material(db, cleaner, material["id"])
+
+    libro = _libro(
+        client, "ENTRADAS", buscar=material["nombre"],
+        desde=fecha, hasta=fecha, limite=1,
+    )
+
+    assert libro["truncado"] is True
+    assert [fila["zona"] for fila in libro["filas"]] == ["PINTURA"]
+    resumen = libro["resumen"]
+    assert resumen["movimientos"] == 2
+    assert resumen["costo_total"] == 31.75
+    assert [(zona["zona"], zona["costo"]) for zona in resumen["por_zona"]] == [
+        ("EBANISTERIA", 6.25),
+        ("PINTURA", 25.5),
+    ]
 
 
 def test_libro_incluye_productos(client, db, cleaner):
