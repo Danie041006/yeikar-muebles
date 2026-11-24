@@ -11,6 +11,7 @@ from sqlalchemy.exc import IntegrityError
 
 
 from app.modules.inventory import model, schemas
+from app.modules.inventory.libro_entradas_salidas import ZONAS_LIBRO, construir_resumen
 from app.modules.productos.model import Material, Producto
 from app.modules.catalogos.model import Area, CategoriaInventario, Ubicacion, UnidadMedida
 from app.modules.proveedores.model import Proveedor
@@ -2687,23 +2688,6 @@ TIPOS_POR_LADO = {
     "SALIDAS": ("SALIDA", "DANO", "DAÑO"),
 }
 
-# Clave de zona (departamento del taller) → etiqueta visible.
-# GENERAL = insumo transversal o movimiento sin zona.
-ZONAS_LIBRO = {
-    "EBANISTERIA": "Ebanistería",
-    "PREPARACION": "Preparación",
-    "PINTURA": "Pintura",
-    "TAPICERIA": "Tapicería",
-    "VIDRIERIA": "Vidriería",
-    "TERMINACION": "Terminación",
-    "OFICINA": "Oficina",
-    "GENERAL": "General",
-}
-
-_ORDEN_ZONAS = [
-    "EBANISTERIA", "PREPARACION", "PINTURA", "TAPICERIA", "VIDRIERIA", "TERMINACION", "OFICINA", "GENERAL",
-]
-
 _ORIGEN_LABELS = {
     "COMPRA": "Compra",
     "COMPRA_INVENTARIO_MULTIPLE": "Entrada de inventario",
@@ -3200,44 +3184,6 @@ def _filas_crudo(db: Session, ctx: _ConsultaResuelta) -> List[dict]:
     ]
 
 
-def _acumular_por_zona(filas: List[dict]) -> List[dict]:
-    """Totales por zona (movimientos, costo y cuántos sin costo), en el orden
-    canónico del taller."""
-    por_zona: dict = {}
-    for fila in filas:
-        acumulado = por_zona.setdefault(fila["zona"], {
-            "zona": fila["zona"],
-            "label": ZONAS_LIBRO.get(fila["zona"], fila["zona"]),
-            "movimientos": 0,
-            "costo": 0.0,
-            "sin_costo": 0,
-        })
-        acumulado["movimientos"] += 1
-        if fila["costo_total"] is None:
-            acumulado["sin_costo"] += 1
-        else:
-            acumulado["costo"] = round(acumulado["costo"] + fila["costo_total"], 2)
-    return sorted(
-        por_zona.values(),
-        key=lambda zona: (
-            _ORDEN_ZONAS.index(zona["zona"]) if zona["zona"] in _ORDEN_ZONAS else len(_ORDEN_ZONAS)
-        ),
-    )
-
-
-def _construir_resumen(lado: str, desde: date, hasta: date, filas: List[dict]) -> dict:
-    """Resumen del libro: movimientos, costo acumulado y desglose por zona."""
-    return {
-        "lado": lado,
-        "desde": desde,
-        "hasta": hasta,
-        "movimientos": len(filas),
-        "costo_total": round(sum(fila["costo_total"] for fila in filas if fila["costo_total"] is not None), 2),
-        "movimientos_sin_costo": sum(1 for fila in filas if fila["costo_total"] is None),
-        "por_zona": _acumular_por_zona(filas),
-    }
-
-
 @dataclass
 class ConsultaLibro:
     """Parámetros de una consulta al libro de entradas y salidas."""
@@ -3294,7 +3240,7 @@ def obtener_libro_entradas_salidas(db: Session, consulta: ConsultaLibro) -> dict
 
     filas.sort(key=lambda fila: (fila["fecha"] or datetime.min, fila["id"]))
     return {
-        "resumen": _construir_resumen(lado, consulta.desde, consulta.hasta, filas),
+        "resumen": construir_resumen(lado, consulta.desde, consulta.hasta, filas),
         "filas": filas[:consulta.limite],
         "truncado": len(filas) > consulta.limite,
     }
