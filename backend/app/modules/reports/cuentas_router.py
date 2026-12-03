@@ -225,13 +225,14 @@ def get_libro_caja(
     metodo_caja_id: int = Query(..., description="Cuenta de caja"),
     fecha_desde: Optional[date] = Query(None),
     fecha_hasta: Optional[date] = Query(None),
+    moneda: Optional[str] = Query(None, pattern="^[A-Z]{3}$"),
     db: Session = Depends(get_db),
     current_user: Usuario = Depends(get_current_user),
 ):
     """Libro de la cuenta con tipo, concepto y saldo corrido (como la hoja)."""
     try:
         return libro_caja.obtener_libro_caja(
-            db, metodo_caja_id, fecha_desde, fecha_hasta
+            db, metodo_caja_id, fecha_desde, fecha_hasta, moneda_codigo=moneda,
         )
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))

@@ -4,6 +4,7 @@ from typing import Optional, List
 from decimal import Decimal
 
 from app.modules.catalogos.schemas import AreaResponse
+from app.modules.nomina.historico_schemas import NominaHistorica
 
 
 # ------------------------------------------------------------
@@ -110,6 +111,7 @@ class NominaResponse(BaseModel):
     updated_at: Optional[datetime] = None
     detalles: List[NominaDetalleResponse] = []
     conceptos_varios: List[ConceptoVarioResponse] = []
+    historico: NominaHistorica | None = None
 
     class Config:
         from_attributes = True

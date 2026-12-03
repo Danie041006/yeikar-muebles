@@ -143,10 +143,10 @@ export default function Cuentas() {
   // Reporte del libro de caja (PDF / Excel)
   const [showReporteModal, setShowReporteModal] = useState(false);
   const [reporteDefaults, setReporteDefaults] = useState<{
-    cuentaId: number; desde: string; hasta: string;
+    cuentaId: number; desde: string; hasta: string; moneda?: string;
   } | null>(null);
   const handleLibroFiltro = useCallback((filtro: {
-    cuentaId: number; desde: string; hasta: string;
+    cuentaId: number; desde: string; hasta: string; moneda?: string;
   }) => setReporteDefaults(filtro), []);
 
   const cargarTodo = useCallback(async () => {
@@ -1652,6 +1652,7 @@ export default function Cuentas() {
         cuentaInicialId={reporteDefaults?.cuentaId}
         desdeInicial={reporteDefaults?.desde}
         hastaInicial={reporteDefaults?.hasta}
+        monedaInicial={reporteDefaults?.moneda}
       />
 
       <ConfirmDialog

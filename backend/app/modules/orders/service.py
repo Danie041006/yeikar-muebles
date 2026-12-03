@@ -18,6 +18,8 @@ from app.core.state_machine import (
     validar_transicion,
 )
 from app.core.hora_ve import hoy_ve
+from app.core.tasas_manuales import tasa_cop_documento, tasas_del_documento
+from app.modules.sales.costos import costo_en_moneda_venta
 
 # Tipos de línea que entran a producción (fabricar un mueble nuevo o reparar
 # uno existente). REPARACION crea una OrdenProduccion SIN producto (la pieza es
@@ -414,10 +416,9 @@ def _derivar_tasa_pago(db: Session, moneda_venta_id: int, moneda_pago_id: int, t
     # Deducir "1 USD = 1 COP" desde ese 1.0 convertiría 200 USD en 200 COP.
     # El par COP→USD NO es deducible: exige la TRM del abono en el request.
     if venta_cod == "USD" and pago_cod == "COP":
-        # Solo es deducible si la cotización tiene una TRM real (> 1.0). Un 1.0
-        # significa cotización sin tasa cargada → no deducible, exige TRM explícita.
-        if float(tasa_cotizacion) > 1.0:
-            return 1.0 / float(tasa_cotizacion), True
+        tasa = tasa_cop_documento(venta_cod, tasa_cotizacion)
+        if tasa is not None:
+            return float(1 / tasa), True
     return None, False
 
 
@@ -533,6 +534,11 @@ def convertir_cotizacion_a_pedido(
     # ── Regalos de plástico (manuales, máximo 1 por colchón) ───────────────
     from app.modules.productos.service import validar_regalos_plastico
     validar_regalos_plastico(db, detalles)
+
+    monedas = dict(db.query(Moneda.id, Moneda.codigo).all())
+    tasas_cop = tasas_del_documento(
+        monedas, db_cotizacion.moneda_id, db_cotizacion.tasa_cambio, db_cotizacion.tasas_renglones,
+    )
 
     # ── Abono inicial (opcional) ──────────────────────────────────────────
     # Una conversión tiene abono inicial si traen `adelantos` (pago mixto:
@@ -690,13 +696,12 @@ def convertir_cotizacion_a_pedido(
         # cantidad para obtener el costo unitario. REPARACION/SERVICIO toman el
         # costo total de su renglón. Las dimensiones solo aplican a
         # FABRICADO/REVENTA/REPARACION.
-        if detalle_dict.get("costo_unitario") is None:
-            dc_matched = dc_cot if (dc_cot and dc_cot.costo_total) else None
-            if dc_matched:
-                if tipo == "INSUMO" and dc_matched.cantidad:
-                    detalle_dict["costo_unitario"] = float(dc_matched.costo_total) / float(dc_matched.cantidad)
-                else:
-                    detalle_dict["costo_unitario"] = float(dc_matched.costo_total)
+        if detalle_dict.get("costo_unitario") is None and dc_cot and dc_cot.costo_total is not None:
+            moneda_costo_id = dc_cot.costo_moneda_id or (1 if tipo == "INSUMO" else None)
+            # Con moneda identificada se guarda el costo del renglón completo.
+            cantidad_costo = dc_cot.cantidad if moneda_costo_id else 1
+            detalle_dict["costo_unitario"] = float(dc_cot.costo_total / cantidad_costo)
+            detalle_dict["costo_moneda_id"] = moneda_costo_id
         if tipo not in ("INSUMO", "SERVICIO"):
             if detalle_dict.get("ancho") is None or detalle_dict.get("largo") is None:
                 dc_dims = dc_cot
@@ -709,16 +714,13 @@ def convertir_cotizacion_a_pedido(
             costo = detalle_dict.get("costo_unitario")
             precio = detalle_dict.get("precio", 0.0)
             if costo:
-                # El costo está en COP; si la cotización es en otra moneda, el
-                # precio debe convertirse a COP con la TRM congelada antes de
-                # calcular el margen (mezclar USD con COP daba márgenes absurdos
-                # como -99.96%).
-                if db_cotizacion.moneda_id != 1:
-                    precio = float(precio) * float(db_cotizacion.tasa_cambio or 1.0)
-                margen = ((float(precio) - float(costo)) / float(costo)) * 100
-                # Clamp: la columna es numeric(5,2) → máx 999.99. Un margen mayor
-                # es dato inválido, pero no debe romper la conversión con un 500.
-                detalle_dict["porcentaje_ganancia"] = min(999.99, round(margen, 2))
+                costo_nativo = costo_en_moneda_venta(
+                    Decimal(str(costo)), detalle_dict.get("costo_moneda_id") or 1,
+                    db_cotizacion.moneda_id, tasas_cop,
+                )
+                if costo_nativo:
+                    margen = (float(precio) / float(costo_nativo) - 1) * 100
+                    detalle_dict["porcentaje_ganancia"] = min(999.99, round(margen, 2))
         db_detalle = model.DetallePedido(
             pedido_id=db_pedido.id,
             **detalle_dict
@@ -885,11 +887,21 @@ def obtener_rentabilidad_pedido(db: Session, id_pedido: int, usuario: Usuario | 
 
     total_cobrado = 0.0
     costo_estimado = 0.0
+    costo_estimado_nativo = 0.0
     flete_cobrado_base = 0.0
     for dp in pedido.detalles:
         total_cobrado += float(dp.cantidad) * float(dp.precio)
         if dp.costo_unitario is not None:
-            costo_estimado += float(dp.costo_unitario) * float(dp.cantidad)
+            costo_linea = float(dp.costo_unitario) * float(dp.cantidad)
+            if dp.costo_moneda_id in (None, 1):
+                costo_estimado += costo_linea
+            elif dp.costo_moneda_id == moneda_id:
+                costo_estimado_nativo += costo_linea
+            elif pedido.cotizacion:
+                codigo = db.get(Moneda, dp.costo_moneda_id).codigo
+                tasa = tasa_cop_documento(codigo, (pedido.cotizacion.tasas_renglones or {}).get(codigo))
+                if tasa is not None:
+                    costo_estimado += costo_linea * float(tasa)
         if (dp.tipo_item or "FABRICADO") == "SERVICIO":
             flete_cobrado_base += float(dp.cantidad) * float(dp.precio) * trm
 
@@ -924,6 +936,8 @@ def obtener_rentabilidad_pedido(db: Session, id_pedido: int, usuario: Usuario | 
         float(fila[0]) for fila in fletes if fila[0] is not None
     )
 
+    costo_estimado_moneda = costo_estimado / trm + costo_estimado_nativo
+    costo_estimado += costo_estimado_nativo * trm
     total_cobrado_base = total_cobrado * trm
     margen_estimado = total_cobrado_base - costo_estimado
     margen_real = total_cobrado_base - costo_real - flete_real_base
@@ -932,7 +946,6 @@ def obtener_rentabilidad_pedido(db: Session, id_pedido: int, usuario: Usuario | 
     # que se convierten con la TRM congelada de la venta. Es la cifra que el
     # dueño reconoce (precio de la cotización) y evita que un pedido en USD
     # parezca tener el doble de ingreso solo porque está expresado en COP.
-    costo_estimado_moneda = costo_estimado / trm
     costo_real_moneda = costo_real / trm
     flete_real_moneda = flete_real_base / trm
     margen_estimado_moneda = total_cobrado - costo_estimado_moneda

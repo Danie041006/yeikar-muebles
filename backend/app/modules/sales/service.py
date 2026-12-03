@@ -9,6 +9,7 @@ import re
 import unicodedata
 from app.core.redondeo import PASO_PRECIO_COP, redondear_a_multiplo
 from app.core.hora_ve import ahora_ve, hoy_ve
+from app.core.tasas_manuales import tasa_cop_documento, tasas_del_documento
 from app.modules.sales.model import Venta, DetalleVenta, Pago, PagoCorreccion, DescuentoVenta
 from app.modules.sales.schemas import VentaCreate, VentaUpdate, PagoCreate, PagoUpdate, DescuentoCreate, DetalleVentaResponse
 from app.modules.orders.model import Pedido, DetallePedido
@@ -16,13 +17,12 @@ from app.modules.clients.model import Client
 from app.modules.catalogos.model import Moneda
 from app.modules.quotes.model import Cotizacion, DetalleCotizacion
 from app.modules.productos.model import Producto, Material
-from app.modules.tasas_cambio import service as tasa_cambio_service
 from app.modules.tasas_cambio.model import TasaCambio
-from app.modules.productos import service as productos_service
 from app.modules.auditoria.service import record_event
 from app.modules.users.deps import filtrar_registros_propios
 from app.modules.users.model import Usuario
 from app.modules.sales.cobros import monto_aplicado, expresion_aplicado
+from app.modules.sales.costos import costo_en_moneda_venta
 from app.modules.sales import saldos_service
 # ------------------------------------------------------------
 # Servicios para Ventas (Facturas)
@@ -33,6 +33,7 @@ def _snapshot_venta(venta: Venta) -> dict:
         "cliente_id": venta.cliente_id,
         "fecha": venta.fecha,
         "total": venta.total,
+        "tasa_cambio": venta.tasa_cambio,
         "estado": venta.estado,
         "observaciones": venta.observaciones,
     }
@@ -115,14 +116,12 @@ def crear_venta_desde_pedido(
             "Los precios del pedido están fijados en esa moneda."
         )
 
-    # 4b. Tasa de cambio: respetar la fijada en la cotización (la TRM se congela al cotizar).
-    #     Solo si el pedido no tiene cotización (o la moneda difiere) se refetchea la tasa vigente.
-    tasa_cambio = None
     cot = pedido.cotizacion if pedido.cotizacion else None
-    if cot and moneda_id == cot.moneda_id and cot.tasa_cambio:
-        tasa_cambio = float(cot.tasa_cambio)
-    if not tasa_cambio:
-        tasa_cambio = tasa_cambio_service.obtener_tasa_moneda_a_cop(db, moneda_id, esquema.fecha or hoy_ve())
+    tasas_cop = tasas_del_documento(
+        dict(db.query(Moneda.id, Moneda.codigo).all()), moneda_id,
+        cot.tasa_cambio if cot else None, cot.tasas_renglones if cot else None,
+    )
+    tasa_cambio = tasas_cop.get(moneda_id)
 
     # Crear cabecera de la venta
     db_venta = Venta(
@@ -132,7 +131,7 @@ def crear_venta_desde_pedido(
         fecha=esquema.fecha or hoy_ve(),
         total=0.0,
         estado="PENDIENTE",
-        tasa_cambio=tasa_cambio,
+        tasa_cambio=tasa_cambio if tasa_cambio is not None else Decimal("1"),
         total_en_moneda_base=0.0,
         observaciones=esquema.observaciones,
         creado_por_id=usuario.id if usuario is not None else pedido.creado_por_id,
@@ -143,21 +142,18 @@ def crear_venta_desde_pedido(
 
     # 5. Crear detalles de venta a partir de los detalles de pedido
     total = 0.0
-    factor_costo_a_moneda = 1.0
-    if moneda_id and moneda_id != 1:
-        trm = float(tasa_cambio or 1.0)
-        if trm > 0:
-            factor_costo_a_moneda = 1.0 / trm
-    detalles_venta: list = []
+    detalles_venta: dict[int, DetalleVenta] = {}
     for dp in pedido.detalles:
         subtotal = float(dp.cantidad) * float(dp.precio)
         total += subtotal
         item_tipo = dp.tipo_item or "FABRICADO"
         material_id = None
         costo_unit = float(dp.costo_unitario) if dp.costo_unitario is not None else None
+        moneda_costo_id = dp.costo_moneda_id
         if item_tipo == "INSUMO":
             # Costo del material (siempre en COP)
             material_id = dp.material_id
+            moneda_costo_id = moneda_costo_id or 1
             if costo_unit is None and material_id:
                 from app.modules.productos.model import Material
                 from app.modules.production.unidades import resolver_cantidad_consumo
@@ -173,21 +169,18 @@ def crear_venta_desde_pedido(
                         )
                     except ValueError:
                         pass
-        elif costo_unit is None:
-            if dp.producto and dp.producto.precio_costo_base is not None:
-                costo_unit = productos_service.convertir_a_moneda_base(
-                    db, dp.producto.moneda_id, float(dp.producto.precio_costo_base)
-                ) or 0.0
-            else:
-                costo_unit = 0.0
-        costo_unit_moneda = costo_unit * factor_costo_a_moneda
+        elif costo_unit is None and dp.producto and dp.producto.precio_costo_base is not None:
+            costo_unit = float(dp.producto.precio_costo_base)
+            moneda_costo_id = dp.producto.moneda_id or 1
+        costo_unit_moneda = (
+            costo_en_moneda_venta(Decimal(str(costo_unit)), moneda_costo_id or 1, moneda_id, tasas_cop)
+            if costo_unit is not None else None
+        )
         es_obsequio = bool(dp.es_obsequio)
-        if es_obsequio:
-            # El regalo ya está cobrado dentro del precio del colchón: la
-            # utilidad del renglón no debe mostrarse en negativo.
-            costo_unit_moneda = 0.0
-        pct_ganancia = float(dp.porcentaje_ganancia) if dp.porcentaje_ganancia is not None else (
-            min(999.99, round(((float(dp.precio) - costo_unit_moneda) / costo_unit_moneda) * 100, 2)) if costo_unit_moneda > 0 else 0.0
+        utilidad = Decimal(str(dp.precio)) - costo_unit_moneda if costo_unit_moneda is not None else None
+        pct_ganancia = (
+            min(999.99, round(utilidad / costo_unit_moneda * 100, 2))
+            if utilidad is not None and costo_unit_moneda else None
         )
         db_detalle = DetalleVenta(
             venta_id=db_venta.id,
@@ -199,24 +192,25 @@ def crear_venta_desde_pedido(
             unidad_captura=getattr(dp, "unidad_captura", None),
             cantidad_base=getattr(dp, "cantidad_base", None),
             costo_unitario=costo_unit,
-            porcentaje_ganancia=pct_ganancia,
-            utilidad=0.0 if es_obsequio else round(float(dp.precio) - costo_unit_moneda, 2),
+            costo_moneda_id=moneda_costo_id,
+            porcentaje_ganancia=None if es_obsequio else pct_ganancia,
+            utilidad=Decimal("0") if es_obsequio else utilidad,
             descuento=0.0,
             es_obsequio=es_obsequio,
             descripcion_especifica=dp.descripcion_especifica,
         )
         db.add(db_detalle)
-        detalles_venta.append(db_detalle)
+        detalles_venta[dp.id] = db_detalle
 
     # 6. Actualizar el total de la venta
     db_venta.total = total
-    db_venta.total_en_moneda_base = round(total * float(tasa_cambio), 2)
+    db_venta.total_en_moneda_base = round(Decimal(str(total)) * tasa_cambio, 2) if tasa_cambio is not None else None
     # 6b. Descontar stock de producto terminado / reventa al facturar.
-    costo_real_por_producto = _descontar_stock_productos(db, pedido, db_venta, usuario)
+    costo_real_por_detalle = _descontar_stock_productos(db, pedido, db_venta, usuario)
     # 6b'. El costo de lo vendido de stock es el real del inventario, no el
     # estimado de la cotización (utilidad fiel, sobre todo en piezas de
     # exhibición fabricadas cuyo costo lo fijó la producción).
-    _aplicar_costo_real_a_detalles(db, detalles_venta, costo_real_por_producto, factor_costo_a_moneda)
+    _aplicar_costo_real_a_detalles(detalles_venta, costo_real_por_detalle, moneda_id, tasas_cop)
     # 6c. Descontar stock de insumos (materiales) al facturar.
     _descontar_stock_materiales(db, pedido, db_venta, usuario)
     record_event(
@@ -388,6 +382,15 @@ def _convertir_a_moneda_venta(
     if misma_moneda:
         return 1.0, float(monto), 0.01
     tasa = float(tasa_cambio or 0)
+    moneda_pago = db.get(Moneda, moneda_id)
+    if moneda_pago is None:
+        raise ValueError("La moneda del pago no existe.")
+    codigo_pago = moneda_pago.codigo
+    codigo_venta = venta.moneda.codigo
+    if {codigo_pago, codigo_venta} == {"COP", "USD"} and tasa > 0:
+        pesos_por_dolar = tasa if codigo_pago == "USD" else 1 / tasa
+        if tasa_cop_documento("USD", pesos_por_dolar) is None:
+            raise ValueError("Indica una tasa manual válida: 1 USD = ¿cuántos COP?")
     monto_base, margen_saldo = _monto_base_para_cobro(
         venta, moneda_id, monto, tasa
     )
@@ -412,7 +415,7 @@ def _convertir_a_moneda_venta(
     tasa_registrada = db.query(TasaCambio).filter(
         TasaCambio.moneda_origen_id == moneda_id,
         TasaCambio.moneda_destino_id == 1,
-    ).order_by(TasaCambio.fecha.desc()).first()
+    ).order_by(TasaCambio.fecha.desc()).first() if codigo_venta == "COP" else None
     if tasa_registrada and tasa_registrada.valor > 0:
         vigente = float(tasa_registrada.valor)
         if abs(tasa - vigente) / vigente > 0.5:
@@ -423,8 +426,12 @@ def _convertir_a_moneda_venta(
     return tasa, monto_base, margen_saldo
 
 
-def _monto_movimiento_caja_pago(db_pago: Pago, venta: Venta) -> tuple[float, float]:
+def _monto_movimiento_caja_pago(db_pago: Pago, venta: Venta) -> tuple[float, float | None]:
     """Tasa y equivalente en COP del movimiento de caja de un cobro.
+
+    El equivalente queda en None si la venta en divisa no tiene tasa manual:
+    el cobro entra igual a la cuenta y el reporte lo marca pendiente en vez
+    de inventar una conversión.
 
     La tasa del movimiento expresa COP por 1 unidad de la moneda del pago:
       - pago en la moneda de la venta → venta.tasa_cambio (1 × TRM de la venta)
@@ -438,8 +445,11 @@ def _monto_movimiento_caja_pago(db_pago: Pago, venta: Venta) -> tuple[float, flo
     # convertido dos veces: 5.000.000 COP → 1.538,46 "COP").
     if db_pago.moneda_id == 1:
         return 1.0, float(db_pago.monto)
+    tasa_venta = tasa_cop_documento(venta.moneda.codigo, venta.tasa_cambio)
+    if tasa_venta is None:
+        return 1.0, None
     tasa_caja = round(
-        float(db_pago.tasa_cambio or 1.0) * float(venta.tasa_cambio or 1.0), 6
+        float(db_pago.tasa_cambio or 1.0) * float(tasa_venta), 6
     )
     if db_pago.moneda_id != venta.moneda_id and venta.moneda_id == 1:
         monto_cop = float(db_pago.monto_en_moneda_base)
@@ -1573,20 +1583,20 @@ def obtener_cuentas_por_cobrar_por_categoria(db: Session):
 # ------------------------------------------------------------
 def _descontar_stock_productos(
     db: Session, pedido: Pedido, db_venta: Venta, usuario: Usuario | None = None
-) -> dict:
+) -> dict[int, tuple[Decimal, int]]:
     """
     Al facturar un pedido, descuenta del inventario de productos de REVENTA
     (producto_inventario) las cantidades vendidas. Registra un movimiento SALIDA.
 
     SOLO aplica a REVENTA. FABRICADO no tiene stock; INSUMO usa su propia función.
 
-    Devuelve {producto_id: costo_promedio} con el costo REAL con el que salió
-    cada producto del inventario (None si la fila no tenía costo).
+    Devuelve el costo promedio y su moneda por renglón cuando está registrado
+    el costo de todas las unidades vendidas.
     """
     from app.modules.productos.model import Producto
     from app.modules.inventory.model import ProductoInventario, MovimientoProductoInventario
 
-    costo_real_por_producto: dict = {}
+    costo_real_por_detalle: dict[int, tuple[Decimal, int]] = {}
     for dp in pedido.detalles:
         if not dp.producto_id:
             continue
@@ -1622,6 +1632,8 @@ def _descontar_stock_productos(
             )
 
         restante = cantidad_a_vender
+        costo_total = Decimal("0")
+        unidades_con_costo = Decimal("0")
         for fila in filas:
             if restante <= 0:
                 break
@@ -1629,8 +1641,9 @@ def _descontar_stock_productos(
             if a_descontar <= 0:
                 continue
             fila.cantidad = (fila.cantidad or Decimal("0")) - a_descontar
-            if fila.costo_promedio is not None:
-                costo_real_por_producto[dp.producto_id] = fila.costo_promedio
+            if fila.costo_promedio:
+                costo_total += fila.costo_promedio * a_descontar
+                unidades_con_costo += a_descontar
             db.add(MovimientoProductoInventario(
                 producto_id=dp.producto_id,
                 ubicacion_id=fila.ubicacion_id,
@@ -1642,6 +1655,8 @@ def _descontar_stock_productos(
                 observaciones=f"Descuento por factura Venta #{db_venta.id}",
             ))
             restante -= a_descontar
+        if unidades_con_costo == cantidad_a_vender:
+            costo_real_por_detalle[dp.id] = (costo_total / cantidad_a_vender, producto.moneda_id or 1)
 
         # Pieza de exhibición agotada: se da de baja sola (desaparece del
         # listado; el historial de ventas queda intacto).
@@ -1650,51 +1665,27 @@ def _descontar_stock_productos(
             if queda <= 0:
                 producto.activo = False
 
-    return costo_real_por_producto
+    return costo_real_por_detalle
 
 
 def _aplicar_costo_real_a_detalles(
-    db: Session,
-    detalles_venta: list,
-    costo_real_por_producto: dict,
-    factor_costo_a_moneda: float,
+    detalles_venta: dict[int, DetalleVenta],
+    costos: dict[int, tuple[Decimal, int]],
+    moneda_venta_id: int,
+    tasas_cop: dict[int, Decimal],
 ) -> None:
-    """Los detalles vendidos de stock (REVENTA: reventa y piezas de exhibición)
-    reportan el costo REAL con el que salió el inventario (costo_promedio), no
-    el estimado de la cotización: la utilidad de la venta refleja lo que la
-    pieza costó de verdad.
-
-    `costo_real_por_producto` vive en la moneda del producto y `costo_unitario`
-    del detalle en la moneda base (COP): se convierte antes de asignar. Si no
-    hay tasa de cambio para el producto se conserva el costo estimado (mejor
-    aproximación que inventar una conversión)."""
-    from app.modules.productos.model import Producto
-    from app.modules.productos.service import convertir_a_moneda_base
-
-    for detalle in detalles_venta:
-        costo_real = costo_real_por_producto.get(detalle.producto_id)
-        if (detalle.tipo_item or "FABRICADO") != "REVENTA" or costo_real is None:
-            continue
-        # Obsequio: el regalo ya se cobró en el colchón; su renglón no altera
-        # utilidad (queda 0) aunque sí se registra su costo real.
+    """Congela el costo real de reventa en la moneda del inventario."""
+    for detalle_id, (costo, moneda_costo_id) in costos.items():
+        detalle = detalles_venta[detalle_id]
+        detalle.costo_unitario = costo
+        detalle.costo_moneda_id = moneda_costo_id
         if detalle.es_obsequio:
-            detalle.costo_unitario = convertir_a_moneda_base(
-                db, detalle.producto.moneda_id if detalle.producto else None, float(costo_real)
-            )
             continue
-        producto = db.query(Producto).filter(Producto.id == detalle.producto_id).first()
-        costo_base = convertir_a_moneda_base(
-            db, producto.moneda_id if producto else None, float(costo_real)
-        )
-        if costo_base is None:
-            continue
-        detalle.costo_unitario = costo_base
-        costo_en_moneda_venta = costo_base * factor_costo_a_moneda
-        detalle.utilidad = round(float(detalle.precio) - costo_en_moneda_venta, 2)
+        costo_nativo = costo_en_moneda_venta(costo, moneda_costo_id, moneda_venta_id, tasas_cop)
+        detalle.utilidad = Decimal(str(detalle.precio)) - costo_nativo if costo_nativo is not None else None
         detalle.porcentaje_ganancia = (
-            min(999.99, round(detalle.utilidad / costo_en_moneda_venta * 100, 2))
-            if costo_en_moneda_venta > 0
-            else 0.0
+            min(999.99, round(detalle.utilidad / costo_nativo * 100, 2))
+            if detalle.utilidad is not None and costo_nativo else None
         )
 
 

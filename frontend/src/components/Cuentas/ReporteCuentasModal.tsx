@@ -20,6 +20,7 @@ interface Props {
   cuentaInicialId?: number | null;
   desdeInicial?: string | null;
   hastaInicial?: string | null;
+  monedaInicial?: string;
 }
 
 type Formato = 'PDF' | 'EXCEL';
@@ -62,7 +63,7 @@ function Casilla({
 }
 
 export default function ReporteCuentasModal({
-  open, onClose, cuentas, cuentaInicialId, desdeInicial, hastaInicial,
+  open, onClose, cuentas, cuentaInicialId, desdeInicial, hastaInicial, monedaInicial,
 }: Props) {
   const [cuentaId, setCuentaId] = useState<number | ''>('');
   const [desde, setDesde] = useState(primerDiaMes());
@@ -156,6 +157,7 @@ export default function ReporteCuentasModal({
         metodo_caja_id: Number(cuentaId),
         fecha_desde: desde,
         fecha_hasta: hasta,
+        moneda: cuentaId === cuentaInicialId ? monedaInicial : undefined,
       });
 
       const data = construirReporteCuentas(libro, {

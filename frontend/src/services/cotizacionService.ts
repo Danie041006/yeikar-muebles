@@ -81,6 +81,7 @@ export interface QuoteDetail {
   costo_mano_obra?: number | null;
   costo_gastos?: number | null;
   costo_total?: number | null;
+  costo_moneda_id?: number | null;
   receta_personalizada?: any;
   /** Piezas del juego: el renglón conserva un precio global. */
   piezas?: PiezaJuego[];
@@ -96,7 +97,8 @@ export interface Quote {
   total_estimado: number;
   moneda_id: number;
   tasa_cambio: number;
-  total_en_moneda_base?: number;
+  tasas_renglones?: Record<string, number> | null;
+  total_en_moneda_base?: number | null;
   observaciones?: string;
   created_at?: string;
   updated_at?: string;
@@ -118,6 +120,7 @@ export interface QuoteCreate {
   total_estimado: number;
   moneda_id?: number;
   tasa_cambio?: number;
+  tasas_renglones?: Record<string, number> | null;
   observaciones?: string;
   detalles: QuoteDetail[];
 }
@@ -199,6 +202,7 @@ export const cotizacionService = {
         total_estimado: quote.total_estimado,
         moneda_id: quote.moneda_id ?? 1,
         tasa_cambio: quote.tasa_cambio ?? 1,
+        tasas_renglones: quote.tasas_renglones,
         observaciones: quote.observaciones,
         detalles: quote.detalles,
       }) as unknown as Quote,
@@ -211,6 +215,7 @@ export const cotizacionService = {
           total_estimado: quote.total_estimado,
           moneda_id: quote.moneda_id ?? 1,
           tasa_cambio: quote.tasa_cambio ?? 1,
+          tasas_renglones: quote.tasas_renglones,
           observaciones: quote.observaciones,
           detalles: quote.detalles,
         };

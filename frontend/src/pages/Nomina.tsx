@@ -13,6 +13,7 @@ import {
 } from '../components/ui';
 import { parseMontoInput } from '../utils/monto';
 import DocumentoNomina from '../components/Expediente/DocumentoNomina';
+import DetalleNominaHistorica from '../components/Nomina/DetalleNominaHistorica';
 
 function fmt(d: Date): string {
   const m = String(d.getMonth() + 1).padStart(2, '0');
@@ -40,7 +41,10 @@ const ESTADO_TONE: Record<string, 'blue' | 'green' | 'neutral'> = {
   BORRADOR: 'blue',
   PAGADA: 'green',
   ANULADA: 'neutral',
+  HISTORICA: 'green',
 };
+
+const nombreEstado = (estado: NominaData['estado']) => estado === 'HISTORICA' ? 'Histórica' : estado;
 
 export default function Nomina() {
   const [nominas, setNominas] = useState<NominaData[]>([]);
@@ -101,7 +105,9 @@ export default function Nomina() {
     cargarCuentas();
   }, [cargarNominas, cargarCuentas]);
 
-  const totalPagado = nominas.filter((n) => n.estado === 'PAGADA').reduce((s, n) => s + Number(n.total_nomina), 0);
+  const totalPagado = nominas
+    .filter((n) => n.estado === 'PAGADA' || n.estado === 'HISTORICA')
+    .reduce((s, n) => s + Number(n.total_nomina), 0);
   const enBorrador = nominas.filter((n) => n.estado === 'BORRADOR').length;
 
   // ── Cuentas de pago por empleado ─────────────────────────────────────────
@@ -114,13 +120,11 @@ export default function Nomina() {
   const detallesConPago = detalle?.detalles.filter((d) => Number(d.monto_a_pagar) > 0) ?? [];
   const sinCuenta = detallesConPago.filter((d) => !d.metodo_caja_id);
 
-  // La semana del modal ya tiene nómina activa (BORRADOR o PAGADA)?
-  const semanaYaExiste = nominas.some(
-    (n) =>
-      (n.estado === 'BORRADOR' || n.estado === 'PAGADA') &&
-      String(n.periodo_desde) === String(desde) &&
-      String(n.periodo_hasta) === String(hasta),
-  );
+  const semanaYaExiste = nominas.some((n) => {
+    if (n.estado === 'HISTORICA') return n.periodo_desde <= hasta && n.periodo_hasta >= desde;
+    return (n.estado === 'BORRADOR' || n.estado === 'PAGADA') &&
+      n.periodo_desde === desde && n.periodo_hasta === hasta;
+  });
 
   const aplicarCuentaATodos = async () => {
     if (!detalle || !cuentaMasiva) return;
@@ -453,7 +457,7 @@ export default function Nomina() {
     {
       key: 'estado',
       header: 'Estado',
-      render: (n) => <Badge tone={ESTADO_TONE[n.estado]}>{n.estado}</Badge>,
+      render: (n) => <Badge tone={ESTADO_TONE[n.estado]}>{nombreEstado(n.estado)}</Badge>,
       mobileHidden: true,
     },
     {
@@ -474,7 +478,7 @@ export default function Nomina() {
   const renderActions = (n: NominaData) => (
     <div className="inline-flex items-center gap-1">
       <Button variant="ghost" size="sm" onClick={() => abrirDetalle(n.id)}>Ver</Button>
-      <Button variant="ghost" size="sm" onClick={() => imprimir(n)}>Imprimir</Button>
+      {n.estado !== 'HISTORICA' && <Button variant="ghost" size="sm" onClick={() => imprimir(n)}>Imprimir</Button>}
     </div>
   );
 
@@ -572,7 +576,7 @@ export default function Nomina() {
             columns={columns}
             rows={nominas}
             rowKey={(n) => n.id}
-            cardBadge={(n) => <Badge tone={ESTADO_TONE[n.estado]}>{n.estado}</Badge>}
+            cardBadge={(n) => <Badge tone={ESTADO_TONE[n.estado]}>{nombreEstado(n.estado)}</Badge>}
             tableActions={renderActions}
             cardActions={renderActions}
             empty={
@@ -742,10 +746,12 @@ export default function Nomina() {
         open={detalle !== null}
         onClose={() => setDetalle(null)}
         title={`Nómina ${detalle?.periodo_desde} → ${detalle?.periodo_hasta}`}
-        subtitle={detalle ? `Estado: ${detalle.estado} · Total: ${fmtCOP(Number(detalle.total_nomina))}` : ''}
+        subtitle={detalle ? `Estado: ${nombreEstado(detalle.estado)} · Total: ${fmtCOP(Number(detalle.total_nomina))}` : ''}
         size="4xl"
         footer={
-          detalle && detalle.estado === 'BORRADOR' ? (
+          detalle?.estado === 'HISTORICA' ? (
+            <Button variant="outline" onClick={() => setDetalle(null)}>Cerrar</Button>
+          ) : detalle && detalle.estado === 'BORRADOR' ? (
             <>
               <Button variant="outline" onClick={() => setDetalle(null)}>Cerrar</Button>
               <Button variant="outline" onClick={() => imprimir(detalle)}>Imprimir</Button>
@@ -770,7 +776,8 @@ export default function Nomina() {
           )
         }
       >
-        {detalle && (
+        {detalle?.historico && <DetalleNominaHistorica historico={detalle.historico} />}
+        {detalle && !detalle.historico && (
           <div className="space-y-4">
             {/* Aviso de cuentas pendientes: cada empleado puede cobrar por una
                 cuenta distinta; el pago se bloquea hasta asignarlas todas. */}

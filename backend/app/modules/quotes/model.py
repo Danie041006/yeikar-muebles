@@ -15,6 +15,7 @@ class Cotizacion(Base):
     total_estimado = Column(Numeric(15, 2), default=0.0, nullable=False)
     moneda_id = Column(BigInteger, ForeignKey("moneda.id"), nullable=False, default=1)
     tasa_cambio = Column(Numeric(15, 6), nullable=False, default=1.0)
+    tasas_renglones = Column(JSON, nullable=True)
     total_en_moneda_base = Column(Numeric(15, 2), nullable=True)
     observaciones = Column(Text, nullable=True)
     creado_por_id = Column(BigInteger, ForeignKey("usuario.id", ondelete="SET NULL"), nullable=True, index=True)
@@ -60,6 +61,7 @@ class DetalleCotizacion(Base):
     costo_mano_obra = Column(Numeric(15, 2), nullable=True)
     costo_gastos = Column(Numeric(15, 2), nullable=True)
     costo_total = Column(Numeric(15, 2), nullable=True)
+    costo_moneda_id = Column(BigInteger, ForeignKey("moneda.id", ondelete="RESTRICT"), nullable=True)
     receta_personalizada = Column(JSON, nullable=True)
 
     cotizacion = relationship("Cotizacion", back_populates="detalles")

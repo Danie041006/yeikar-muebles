@@ -519,7 +519,7 @@ export default function Cotizaciones() {
   const [tiposProducto, setTiposProducto] = useState<{ id: number; nombre: string }[]>([]);
   const [npForm, setNpForm] = useState({ nombre: '', tipo_producto_id: '', precio: '', moneda_id: '1' });
   // Varias fotos a la vez: la PRIMERA que se elija es la portada (sale en la
-  // cotización; las demás como vistas adicionales en la Hoja de Trabajo).
+  // cotización; las demás como vistas adicionales en la orden de producción).
   const [fotosNp, setFotosNp] = useState<{ file: File; url: string }[]>([]);
   const [savingNp, setSavingNp] = useState(false);
   const npCameraRef = useRef<HTMLInputElement>(null);
@@ -577,7 +577,8 @@ export default function Cotizaciones() {
   // Currency state
   const [currencies, setCurrencies] = useState<Moneda[]>([]);
   const [selectedMonedaId, setSelectedMonedaId] = useState<number>(1);
-  const [tasaCambio, setTasaCambio] = useState<number>(1);
+  const [tasaCapturada, setTasaCapturada] = useState('');
+  const tasaCambio = Number(tasaCapturada) || 1;
 
   // ── Tasas del día para renglones en moneda extranjera (reventa) ──────────
   // El backend devuelve los montos de un producto de reventa EN SU MONEDA; la
@@ -586,7 +587,6 @@ export default function Cotizaciones() {
   // campo es visible, se pre-rellena con la última tasa registrada (Tasas de
   // Cambio) y es requerido para guardar.
   const [tasasDia, setTasasDia] = useState<Record<string, string>>({});
-  const tasasRegistradasRef = useRef<Record<string, number>>({});
 
   const selectedMoneda = currencies.find(c => c.id === selectedMonedaId);
   const currencyCode = selectedMoneda?.codigo || 'COP';
@@ -657,38 +657,6 @@ export default function Cotizaciones() {
       console.error('Error fetching initial data:', err);
     }
   };
-
-  // Precargar la última tasa registrada por moneda (para prellenar "Tasas del
-  // día" del formulario de cotización). Preferencia: la más reciente con fecha
-  // <= hoy; si solo hay futuras, la más cercana.
-  useEffect(() => {
-    if (!currencies.length) return;
-    api.get('/tasa/tasas-cambio/', { params: { limit: 200 } })
-      .then(({ data }) => {
-        const hoy = hoyVE();
-        const codigoPorId = new Map(currencies.map((c) => [c.id, c.codigo]));
-        const mejores: Record<string, { valor: number; fecha: string }> = {};
-        for (const t of data as any[]) {
-          if (Number(t.moneda_destino_id) !== 1) continue;
-          const cod = codigoPorId.get(Number(t.moneda_origen_id));
-          if (!cod) continue;
-          const prev = mejores[cod];
-          if (!prev) {
-            mejores[cod] = { valor: Number(t.valor), fecha: String(t.fecha) };
-            continue;
-          }
-          const tOk = String(t.fecha) <= hoy;
-          const pOk = prev.fecha <= hoy;
-          if ((tOk && pOk && String(t.fecha) > prev.fecha) || (tOk && !pOk) || (!tOk && !pOk && String(t.fecha) < prev.fecha)) {
-            mejores[cod] = { valor: Number(t.valor), fecha: String(t.fecha) };
-          }
-        }
-        tasasRegistradasRef.current = Object.fromEntries(
-          Object.entries(mejores).map(([k, v]) => [k, v.valor]),
-        );
-      })
-      .catch((err) => console.error('Error precargando tasas registradas:', err));
-  }, [currencies]);
 
   const fetchQuotes = async (searchTerm?: string) => {
     setLoading(true);
@@ -1366,7 +1334,7 @@ export default function Cotizaciones() {
     setFechaCotizacion(hoyVE());
     setObservaciones('');
     setSelectedMonedaId(1);
-    setTasaCambio(1);
+    setTasaCapturada('');
     setTasasDia({});
     setItems([]);
     setErrorForm('');
@@ -1401,8 +1369,9 @@ export default function Cotizaciones() {
     // Se conserva la fecha original, pero queda editable (corregir fechas mal puestas).
     setFechaCotizacion(full.fecha ? String(full.fecha).slice(0, 10) : hoyVE());
     setSelectedMonedaId(full.moneda_id || 1);
-    setTasaCambio(full.tasa_cambio || 1);
-    setTasasDia({});
+    setTasaCapturada(Number(full.tasa_cambio) > 0 && Number(full.tasa_cambio) !== 1 ? String(full.tasa_cambio) : '');
+    setTasasDia(Object.fromEntries(Object.entries(full.tasas_renglones ?? {})
+      .map(([codigo, tasa]) => [codigo, String(tasa)])));
     setItems(itemsDesdeCotizacion(full, full.moneda?.codigo || 'COP'));
     setError('');
     setErrorForm('');
@@ -1711,13 +1680,13 @@ export default function Cotizaciones() {
       return;
     }
 
-    // La TRM solo se exige cuando hay conversión REAL (renglones en moneda
-    // distinta a la de la cotización). Cotizar en USD productos que ya están
-    // en USD no pide tasa ninguna: el backend resuelve el valor contable con
-    // la última tasa disponible sin preguntar.
-    if (selectedMonedaId !== 1 && necesitaTasaCotizacion && !(tasaCambio > 0 && tasaCambio !== 1)) {
+    if (
+      selectedMonedaId !== 1
+      && (necesitaTasaCotizacion || tasaCapturada !== '')
+      && !tasaCopValida(currencyCode, tasaCambio)
+    ) {
       setErrorForm(
-        `Indica la tasa (1 ${currencyCode} = X COP) para convertir los renglones que no están en ${currencyCode}.`,
+        `Indica una tasa válida para esta operación: 1 ${currencyCode} = ¿cuántos COP?`,
       );
       return;
     }
@@ -1743,6 +1712,7 @@ export default function Cotizaciones() {
           descripcion_especifica: item.descripcion_especifica?.trim() || null,
           observaciones: item.observaciones || null,
           costo_total: costoEstimado > 0 ? costoEstimado * item.cantidad : null,
+          costo_moneda_id: currencies.find((m) => m.codigo === r?.moneda_codigo)?.id ?? 1,
           piezas: piezasParaPayload(item),
         };
       }
@@ -1763,6 +1733,7 @@ export default function Cotizaciones() {
           costo_mano_obra: item.tipo_item === 'REPARACION' ? Number(r?.costo_mano_obra || 0) * item.cantidad : null,
           costo_gastos: item.tipo_item === 'REPARACION' ? Number(r?.costo_gastos_indirectos || 0) * item.cantidad : null,
           costo_total: Number(r?.costo_total || 0) * item.cantidad,
+          costo_moneda_id: currencies.find((m) => m.codigo === r?.moneda_codigo)?.id ?? 1,
         };
       }
       if (item.tipo_item === 'INSUMO') {
@@ -1792,6 +1763,7 @@ export default function Cotizaciones() {
           // renglón (p. ej. 180.480 / 1128 = 160 COP/cm).
           costo_materiales: item.insumoCosto ? item.insumoCosto.costo_real * cantidadBase : null,
           costo_total: item.insumoCosto ? item.insumoCosto.costo_real * cantidadBase : null,
+          costo_moneda_id: 1,
         };
       }
       const r = item.calcResult;
@@ -1819,6 +1791,7 @@ export default function Cotizaciones() {
         costo_mano_obra: esObsequio ? null : conv(r?.costo_mano_obra || 0.0) * item.cantidad,
         costo_gastos: esObsequio ? null : conv(r?.costo_gastos_indirectos || 0.0) * item.cantidad,
         costo_total: esObsequio ? null : conv(r?.costo_total || 0.0) * item.cantidad,
+        costo_moneda_id: esObsequio ? null : selectedMonedaId,
         receta_personalizada: item.receta_personalizada || null,
         piezas: item.tipo_item === 'FABRICADO' ? piezasParaPayload(item) : undefined,
       };
@@ -1865,9 +1838,11 @@ export default function Cotizaciones() {
       estado: editingQuote ? editingQuote.estado : 'BORRADOR',
       total_estimado: totalEstimado,
       moneda_id: selectedMonedaId,
-      // En moneda extranjera el backend resuelve el valor contable en pesos
-      // (tasa indicada → TRM registrada → última usada). En COP es 1.
+      // En divisa, 1 representa una cotización nativa sin equivalente en COP.
       tasa_cambio: selectedMonedaId === 1 ? 1 : tasaCambio,
+      tasas_renglones: Object.fromEntries(Object.entries(tasasDia)
+        .filter(([codigo, valor]) => tasaCopValida(codigo, Number(valor)))
+        .map(([codigo, valor]) => [codigo, Number(valor)])),
       observaciones: finalObs,
       detalles
     };
@@ -2167,15 +2142,25 @@ export default function Cotizaciones() {
   // Fabricados: vienen en COP → comportamiento previo (dividir por la tasa si
   // la cotización no es COP). Reventa: viene en su moneda (`moneda_codigo`) →
   // misma moneda: sin conversión; distinta: × tasa del día ÷ tasa cotización.
+  const tasaCopValida = (codigo: string, tasa: number) =>
+    Number.isFinite(tasa) && tasa > 0 && tasa !== 1
+    && (codigo !== 'USD' || (tasa >= 100 && tasa <= 100000));
+
   const convertirAPrecioCotizacion = (precioProducto: number, monedaCodigo?: string | null): number => {
+    if (precioProducto === 0 || monedaCodigo === currencyCode) return precioProducto;
+    const divisor = selectedMonedaId === 1
+      ? 1
+      : tasaCopValida(currencyCode, tasaCambio) ? tasaCambio : NaN;
     if (!monedaCodigo || monedaCodigo === 'COP') {
-      return selectedMonedaId === 1 ? precioProducto : precioProducto / (tasaCambio || 1);
+      return precioProducto / divisor;
     }
-    if (monedaCodigo === currencyCode) return precioProducto;
     const tasaProd = parseFloat(tasasDia[monedaCodigo] || '');
-    if (!(tasaProd > 0)) return NaN;
-    const precioCop = precioProducto * tasaProd;
-    return selectedMonedaId === 1 ? precioCop : precioCop / (tasaCambio || 1);
+    return tasaCopValida(monedaCodigo, tasaProd) ? precioProducto * tasaProd / divisor : NaN;
+  };
+
+  const mostrarPrecioDesdeCop = (importe: number) => {
+    const convertido = convertirAPrecioCotizacion(importe, 'COP');
+    return Number.isFinite(convertido) ? formatCurrency(convertido, currencyCode) : 'Tasa pendiente';
   };
 
   /** Precio unitario del renglón ya en la moneda de la cotización (NaN si falta tasa). */
@@ -2212,36 +2197,6 @@ export default function Cotizaciones() {
       return code !== currencyCode;
     });
   }, [items, products, currencyCode, selectedMonedaId]);
-
-  // TRM contable: aunque no haya conversión (todo en la misma moneda), el
-  // ERP guarda el valor en pesos (total_en_moneda_base) y sin tasa real
-  // fabricaría 1 USD = 1 COP. Se pre-llena con la última tasa registrada.
-  useEffect(() => {
-    if (selectedMonedaId === 1 || !currencyCode) return;
-    if (tasaCambio && tasaCambio !== 1) return;
-    const reg = tasasRegistradasRef.current[currencyCode];
-    if (reg && reg !== 1) setTasaCambio(reg);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedMonedaId, currencyCode, necesitaTasaCotizacion]);
-
-  // Prellenar cada moneda nueva con su última tasa registrada (visible y
-  // editable: el usuario siempre confirma el valor).
-  useEffect(() => {
-    setTasasDia((prev) => {
-      let cambio = false;
-      const next = { ...prev };
-      for (const code of monedasRequeridas) {
-        if (!next[code]) {
-          const reg = tasasRegistradasRef.current[code];
-          if (reg > 0) {
-            next[code] = String(reg);
-            cambio = true;
-          }
-        }
-      }
-      return cambio ? next : prev;
-    });
-  }, [monedasRequeridas]);
 
   const globalTotalCalc = items.reduce((acc, item) => {
     const price = precioRenglonEnMoneda(item);
@@ -2662,7 +2617,7 @@ export default function Cotizaciones() {
                     onChange={(v) => {
                       const mId = Number(v);
                       setSelectedMonedaId(mId);
-                      if (mId === 1) setTasaCambio(1);
+                      if (mId !== selectedMonedaId) setTasaCapturada('');
                     }}
                     options={currencies.map((m) => ({
                       value: m.id,
@@ -2672,29 +2627,26 @@ export default function Cotizaciones() {
                   />
                 </div>
 
-                {selectedMonedaId !== 1 && necesitaTasaCotizacion && (
+                {selectedMonedaId !== 1 && (
                   <div>
                     <label className="block text-xs uppercase tracking-wider font-bold text-yeikar-neutral/60 font-headline mb-1">
-                      Tasa de Cambio (1 {currencyCode} = X COP) *
+                      Tasa manual (1 {currencyCode} = X COP){necesitaTasaCotizacion ? ' *' : ' · Opcional'}
                     </label>
                     <input
                       type="number"
                       step="0.000001"
                       min="0.000001"
-                      value={tasaCambio}
-                      onChange={(e) => setTasaCambio(Number(e.target.value) || 1)}
-                      required
+                      value={tasaCapturada}
+                      onChange={(e) => setTasaCapturada(e.target.value)}
+                      required={necesitaTasaCotizacion}
                       className="w-full p-2 border border-yeikar-secondary-light/20 rounded-lg focus:ring-2 focus:ring-yeikar-primary focus:outline-none bg-yeikar-tertiary/20 text-sm font-mono"
                     />
                     <p className="mt-1 text-[11px] text-stone-500 font-mono">
-                      {formatCurrency(Math.round(globalTotalCalc), currencyCode)} → {(Math.round(globalTotalCalc * tasaCambio)).toLocaleString('es-CO')} COP
+                      {tasaCopValida(currencyCode, tasaCambio)
+                        ? `${formatCurrency(Math.round(globalTotalCalc), currencyCode)} → ${(Math.round(globalTotalCalc * tasaCambio)).toLocaleString('es-CO')} COP`
+                        : 'Sin tasa confirmada queda pendiente el equivalente en COP.'}
                     </p>
                   </div>
-                )}
-                {selectedMonedaId !== 1 && !necesitaTasaCotizacion && (
-                  <p className="sm:col-start-2 self-end text-[11px] text-stone-400 font-mono -mt-1">
-                    Todo el pedido está en {currencyCode}: no se necesita tasa de cambio.
-                  </p>
                 )}
               </div>
 
@@ -3150,11 +3102,9 @@ export default function Cotizaciones() {
 
                     // ── FABRICADO / REVENTA ──
                     const basePrecio = Number(selectedProd?.precio_venta_base ?? selectedProd?.precio_costo_base ?? 0);
-                    const monedaExtranjera = selectedProd?.moneda && selectedProd.moneda.codigo !== 'COP' ? selectedProd.moneda.codigo : null;
+                    const monedaReferencia = selectedProd?.moneda?.codigo ?? 'COP';
                     const baseMostrar = isFinite(basePrecio) && basePrecio > 0
-                      ? (monedaExtranjera
-                        ? `${formatCurrency(basePrecio, monedaExtranjera)} ${monedaExtranjera}`
-                        : `${formatCurrency(basePrecio / (selectedMonedaId === 1 ? 1 : tasaCambio), currencyCode)} ${currencyCode}`)
+                      ? `${formatCurrency(basePrecio, monedaReferencia)} ${monedaReferencia}`
                       : null;
                     const firstPhoto = selectedProd?.fotos && selectedProd.fotos.length > 0 ? selectedProd.fotos[0] : null;
 
@@ -3514,25 +3464,25 @@ export default function Cotizaciones() {
                         <div key={seccionNombre} className="bg-yeikar-secondary/10 rounded-lg p-2.5 space-y-1.5 border border-yeikar-secondary-light/5">
                           <div className="flex justify-between font-bold text-[11px] text-yeikar-primary border-b border-yeikar-secondary-light/15 pb-1">
                             <span className="uppercase truncate pr-1">{seccionNombre}</span>
-                            <span className="font-mono text-yeikar-primary-light">{formatCurrency(Number(datosSec.total_seccion) / (selectedMonedaId === 1 ? 1 : tasaCambio), currencyCode)}</span>
+                            <span className="font-mono text-yeikar-primary-light">{mostrarPrecioDesdeCop(Number(datosSec.total_seccion))}</span>
                           </div>
                           <div className="space-y-0.5 text-[10px] text-yeikar-tertiary/75 font-mono">
                             {datosSec.costo_insumos > 0 && (
                               <div className="flex justify-between">
                                 <span>Insumos</span>
-                                <span>{formatCurrency(Number(datosSec.costo_insumos) / (selectedMonedaId === 1 ? 1 : tasaCambio), currencyCode)}</span>
+                                <span>{mostrarPrecioDesdeCop(Number(datosSec.costo_insumos))}</span>
                               </div>
                             )}
                             {datosSec.total_costos_produccion > 0 && (
                               <div className="flex justify-between text-amber-500 font-medium">
                                 <span>C. Producción</span>
-                                <span>+{formatCurrency(Number(datosSec.total_costos_produccion) / (selectedMonedaId === 1 ? 1 : tasaCambio), currencyCode)}</span>
+                                <span>{mostrarPrecioDesdeCop(Number(datosSec.total_costos_produccion))}</span>
                               </div>
                             )}
                             {datosSec.gasto_seccion > 0 && (
                               <div className="flex justify-between">
                                 <span>Gastos ({datosSec.pct_gastos_seccion}%)</span>
-                                <span>+{formatCurrency(Number(datosSec.gasto_seccion) / (selectedMonedaId === 1 ? 1 : tasaCambio), currencyCode)}</span>
+                                <span>{mostrarPrecioDesdeCop(Number(datosSec.gasto_seccion))}</span>
                               </div>
                             )}
                           </div>
@@ -3589,7 +3539,7 @@ export default function Cotizaciones() {
                     {formatCurrency(quoteTotal, quoteMoneda?.codigo ?? 'COP')}
                   </span>
                 </div>
-                {Number(selectedQuoteForConvert?.tasa_cambio) && quoteMoneda?.codigo !== 'COP' && (
+                 {quoteMoneda && tasaCopValida(quoteMoneda.codigo, Number(selectedQuoteForConvert?.tasa_cambio)) && (
                   <div className="flex justify-between">
                     <span className="font-bold text-yeikar-neutral/50">Tasa fijada al cotizar</span>
                     <span className="font-mono">
@@ -4544,7 +4494,7 @@ producto_nombre: nombreItem,
                   <input ref={npGalleryRef} type="file" accept="image/*" multiple className="hidden" onChange={handleNpFoto} />
                 </div>
                 <p className="text-[10px] text-yeikar-neutral/40 mt-1">
-                  Puedes subir varias: la primera es la principal y sale en la cotización; las demás se ven como vistas adicionales en la Hoja de Trabajo.
+                  Puedes subir varias: la primera es la principal y sale en la cotización; las demás se ven como vistas adicionales en la orden de producción.
                 </p>
               </div>
               {errorForm && (

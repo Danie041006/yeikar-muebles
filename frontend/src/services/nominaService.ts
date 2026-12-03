@@ -49,17 +49,64 @@ export interface NominaDetalle {
   lineas: NominaLinea[];
 }
 
+type ImporteHistorico = number | string;
+
+export interface FichaNominaHistorica {
+  nombre: string;
+  total: ImporteHistorico;
+  porcentaje_aguinaldo: ImporteHistorico | null;
+  aguinaldo: ImporteHistorico | null;
+  periodo_anotado: string | null;
+  notas: string[];
+  lineas: {
+    concepto: string;
+    cliente: string | null;
+    cantidad: string;
+    precio_unitario: ImporteHistorico | null;
+    total: ImporteHistorico;
+    area: string | null;
+  }[];
+}
+
+export interface NominaHistorica {
+  planilla: {
+    total_calculado: ImporteHistorico;
+    total_pagado: ImporteHistorico;
+    filas: {
+      nombre: string;
+      grupo: string;
+      calculado: ImporteHistorico | null;
+      pagado: ImporteHistorico | null;
+      ficha: FichaNominaHistorica | null;
+      nota: string | null;
+    }[];
+    fichas_sin_vincular: FichaNominaHistorica[];
+    notas: string[];
+  };
+  caja: {
+    movimiento_id: number;
+    gasto_id: number;
+    fecha: string;
+    cuenta_id: number;
+    cuenta: string;
+    monto: ImporteHistorico;
+  };
+  diferencia: ImporteHistorico;
+  motivo_diferencia: string | null;
+}
+
 export interface Nomina {
   id: number;
   periodo_desde: string;
   periodo_hasta: string;
-  estado: 'BORRADOR' | 'PAGADA' | 'ANULADA';
+  estado: 'BORRADOR' | 'PAGADA' | 'ANULADA' | 'HISTORICA';
   descripcion?: string | null;
   total_nomina: number;
   creador_nombre?: string | null;
   created_at?: string;
   detalles: NominaDetalle[];
   conceptos_varios: ConceptoVario[];
+  historico?: NominaHistorica | null;
 }
 
 export interface LineaDraft {

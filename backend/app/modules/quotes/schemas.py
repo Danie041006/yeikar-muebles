@@ -148,6 +148,7 @@ class DetalleCotizacionBase(BaseModel):
     costo_mano_obra: Optional[float] = Field(None, ge=0)
     costo_gastos: Optional[float] = Field(None, ge=0)
     costo_total: Optional[float] = Field(None, ge=0)
+    costo_moneda_id: Optional[int] = Field(None, gt=0)
     receta_personalizada: Optional[Any] = None
 
 class DetalleCotizacionCreate(DetalleCotizacionBase):
@@ -215,6 +216,7 @@ class CotizacionBase(BaseModel):
     total_estimado: float = Field(ge=0)
     moneda_id: int = 1
     tasa_cambio: float = Field(1.0, gt=0)
+    tasas_renglones: Optional[dict[str, float]] = None
     total_en_moneda_base: Optional[float] = Field(None, ge=0)
     observaciones: Optional[str] = None
 
@@ -233,6 +235,7 @@ class CotizacionUpdate(BaseModel):
     total_estimado: Optional[float] = Field(None, ge=0)
     moneda_id: Optional[int] = None
     tasa_cambio: Optional[float] = Field(None, gt=0)
+    tasas_renglones: Optional[dict[str, float]] = None
     total_en_moneda_base: Optional[float] = Field(None, ge=0)
     observaciones: Optional[str] = None
     # Reemplazo COMPLETO de los renglones (mismo contrato que al crear): si se

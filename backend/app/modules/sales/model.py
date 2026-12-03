@@ -76,6 +76,7 @@ class DetalleVenta(Base):
     cantidad_base = Column(Numeric(14, 4), nullable=True)
     # Snapshot de costos al momento de facturar (para Control Interno de Ingresos)
     costo_unitario = Column(Numeric(15, 2), nullable=True)
+    costo_moneda_id = Column(BigInteger, ForeignKey("moneda.id", ondelete="RESTRICT"), nullable=True)
     porcentaje_ganancia = Column(Numeric(5, 2), nullable=True)
     utilidad = Column(Numeric(15, 2), nullable=True)
     # Descuento otorgado (opcional, precio ya refleja el descuento; este campo lo documenta)

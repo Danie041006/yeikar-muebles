@@ -7,65 +7,20 @@ from app.modules.clients.model import Client
 from app.modules.auditoria.service import record_event
 from app.modules.users.deps import tiene_alcance_total
 from app.core.hora_ve import hoy_ve
+from app.core.tasas_manuales import exigir_tasa_documento, tasa_cop_documento
+from app.modules.catalogos.model import Moneda
 from app.modules.users.model import Usuario
-from app.modules.tasas_cambio.model import TasaCambio
 
 MONEDA_BASE_ID = 1  # COP
 
 
-def _trm_registrada(db: Session, moneda_id: int, fecha: date) -> Decimal | None:
-    """Última TRM moneda → COP registrada a la fecha (o la más próxima).
-    None si el catálogo no tiene ninguna: a diferencia del fallback de
-    `obtener_tasa_moneda_a_cop`, aquí NO se asume 1.0 (1 USD = 1 COP
-    fabricaba dinero en el libro)."""
-    tasa = (
-        db.query(TasaCambio)
-        .filter(TasaCambio.moneda_origen_id == moneda_id, TasaCambio.moneda_destino_id == 1, TasaCambio.fecha <= fecha)
-        .order_by(TasaCambio.fecha.desc())
-        .first()
-    )
-    if not tasa:
-        tasa = (
-            db.query(TasaCambio)
-            .filter(TasaCambio.moneda_origen_id == moneda_id, TasaCambio.moneda_destino_id == 1)
-            .order_by(TasaCambio.fecha.asc())
-            .first()
-        )
-    valor = Decimal(str(tasa.valor)) if tasa else None
-    return valor if valor and valor > 0 else None
-
-
-def _trm_cotizacion(db: Session, moneda_id: int, fecha: date, tasa_indicada) -> Decimal:
-    """Tasa moneda → COP de una cotización no-COP (valor CONTABLE en pesos).
-
-    Cadena de resolución: la tasa indicada por el usuario (si es real, >0 y ≠1)
-    → la TRM registrada en el catálogo → la última tasa real usada en
-    cotizaciones de esa moneda → 1.0. NUNCA bloquea el guardado: la TRM solo
-    se le pide al usuario cuando hay conversión real (renglones en otra
-    moneda); una cotización en la misma moneda de sus productos no debe
-    preguntarla (el valor contable es una aproximación de reportes)."""
-    tasa = Decimal(str(tasa_indicada)) if tasa_indicada else Decimal("0.0")
-    if tasa > 0 and tasa != Decimal("1.0"):
-        return tasa
-    # Tasa vacía o 1.0 (default del formulario): sustituir por la TRM registrada
-    trm = _trm_registrada(db, moneda_id, fecha)
-    if trm:
-        return trm
-    # ...o por la última tasa real que se usó en cotizaciones de esa moneda
-    ultima = (
-        db.query(model.Cotizacion.tasa_cambio)
-        .filter(
-            model.Cotizacion.moneda_id == moneda_id,
-            model.Cotizacion.tasa_cambio > 1,
-        )
-        .order_by(model.Cotizacion.fecha.desc(), model.Cotizacion.id.desc())
-        .first()
-    )
-    if ultima and ultima[0] and Decimal(str(ultima[0])) > 1:
-        return Decimal(str(ultima[0]))
-    # Sin nada registrado ni usado: 1.0 (mismo fallback que
-    # obtener_tasa_moneda_a_cop; el valor contable se corrige al registrar una TRM)
-    return Decimal("1.0")
+def _validar_tasas_renglones(db: Session, tasas: dict[str, float] | None) -> None:
+    if not tasas:
+        return
+    codigos = {fila.codigo for fila in db.query(Moneda.codigo).filter(Moneda.codigo.in_(list(tasas))).all()}
+    for codigo, valor in tasas.items():
+        if codigo not in codigos or tasa_cop_documento(codigo, valor) is None:
+            raise ValueError(f"Indica una tasa manual válida: 1 {codigo} = ¿cuántos COP?")
 
 
 def _exigir_escritura_propia(cotizacion: model.Cotizacion, usuario: Usuario | None) -> None:
@@ -88,6 +43,8 @@ def _snapshot(cotizacion: model.Cotizacion) -> dict:
         "estado": cotizacion.estado,
         "total_estimado": cotizacion.total_estimado,
         "moneda_id": cotizacion.moneda_id,
+        "tasa_cambio": cotizacion.tasa_cambio,
+        "tasas_renglones": cotizacion.tasas_renglones,
         "observaciones": cotizacion.observaciones,
     }
 
@@ -345,14 +302,10 @@ def crear_cotizacion(db: Session, esquema: schemas.CotizacionCreate, usuario: Us
     # por diseño y ningún cliente debe poder crear una cotización sin fecha.
     datos["fecha"] = datos.get("fecha") or hoy_ve()
 
-    if datos.get("moneda_id", MONEDA_BASE_ID) != MONEDA_BASE_ID:
-        datos["tasa_cambio"] = _trm_cotizacion(
-            db, datos["moneda_id"], datos["fecha"], datos.get("tasa_cambio")
-        )
-        datos["total_en_moneda_base"] = float(datos.get("total_estimado", 0)) * float(datos["tasa_cambio"])
-    else:
-        datos["tasa_cambio"] = 1.0
-        datos["total_en_moneda_base"] = datos.get("total_estimado", 0)
+    _validar_tasas_renglones(db, datos.get("tasas_renglones"))
+    tasa = exigir_tasa_documento(db, datos["moneda_id"], datos.get("tasa_cambio"))
+    datos["tasa_cambio"] = tasa if tasa is not None else Decimal("1")
+    datos["total_en_moneda_base"] = Decimal(str(datos["total_estimado"])) * tasa if tasa is not None else None
     _validar_consistencia_detalles(datos.get("moneda_id", MONEDA_BASE_ID), datos.get("total_estimado", 0), detalles_datos)
     from app.modules.productos.service import validar_regalos_plastico
     validar_regalos_plastico(db, detalles_datos)
@@ -406,6 +359,19 @@ def actualizar_cotizacion(
         )
     antes = _snapshot(db_obj)
     datos = esquema.model_dump(exclude_unset=True)
+    # El equivalente se calcula aquí; un cliente no puede inyectarlo.
+    datos.pop("total_en_moneda_base", None)
+    _validar_tasas_renglones(db, datos.get("tasas_renglones"))
+    if {"total_estimado", "moneda_id", "tasa_cambio"} & datos.keys():
+        moneda_id = datos.get("moneda_id") or db_obj.moneda_id
+        if "tasa_cambio" in datos or moneda_id != db_obj.moneda_id:
+            tasa = exigir_tasa_documento(db, moneda_id, datos.get("tasa_cambio"))
+        else:
+            moneda = db.get(Moneda, moneda_id)
+            tasa = tasa_cop_documento(moneda.codigo, db_obj.tasa_cambio) if moneda else None
+        total = datos.get("total_estimado", db_obj.total_estimado)
+        datos["tasa_cambio"] = tasa if tasa is not None else Decimal("1")
+        db_obj.total_en_moneda_base = Decimal(str(total)) * tasa if tasa is not None else None
     # Los renglones se reemplazan COMPLETOS (contrato igual que al crear): la
     # edición desde la UI envía los detalles tal cual quedaron en el formulario.
     # cotizacion_detalle_material cae en cascada al borrar los detalles.
@@ -427,20 +393,6 @@ def actualizar_cotizacion(
             )
             db.add(db_det)
             _agregar_piezas_cotizacion(db_det, piezas)
-    # Recalcular total_en_moneda_base si cambió total, moneda o tasa (antes quedaba stale)
-    if "total_estimado" in datos or "moneda_id" in datos or "tasa_cambio" in datos:
-        if db_obj.moneda_id == MONEDA_BASE_ID:
-            db_obj.tasa_cambio = 1.0
-            db_obj.total_en_moneda_base = db_obj.total_estimado
-        else:
-            # La tasa 1.0 (default del formulario) en moneda extranjera
-            # fabricaba 1 USD = 1 COP: se sustituye por la TRM registrada.
-            db_obj.tasa_cambio = _trm_cotizacion(
-                db, db_obj.moneda_id, db_obj.fecha or hoy_ve(), db_obj.tasa_cambio
-            )
-            if not db_obj.tasa_cambio or float(db_obj.tasa_cambio) <= 0:
-                raise ValueError("La cotización en moneda extranjera requiere una tasa de cambio mayor que cero.")
-            db_obj.total_en_moneda_base = float(db_obj.total_estimado or 0) * float(db_obj.tasa_cambio)
     if usuario is not None:
         db_obj.actualizado_por_id = usuario.id
     record_event(

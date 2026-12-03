@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { memo, type ReactNode } from 'react';
 
 export interface DataColumn<T> {
   key: string;
@@ -32,7 +32,7 @@ interface ResponsiveDataTableProps<T> {
 const alignClass = (align?: 'left' | 'right' | 'center') =>
   align === 'right' ? 'text-right' : align === 'center' ? 'text-center' : 'text-left';
 
-export default function ResponsiveDataTable<T>({
+function ResponsiveDataTable<T>({
   columns,
   rows,
   rowKey,
@@ -157,3 +157,9 @@ export default function ResponsiveDataTable<T>({
     </div>
   );
 }
+
+// Las páginas grandes (Inventario) pasan miles de filas en cada tecla del
+// buscador. Memoizar evita repintar la tabla cuando sus props no cambiaron.
+const MemoizedResponsiveDataTable = memo(ResponsiveDataTable) as typeof ResponsiveDataTable;
+
+export default MemoizedResponsiveDataTable;

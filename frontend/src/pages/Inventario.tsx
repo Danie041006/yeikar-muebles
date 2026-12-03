@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useCallback, useRef } from 'react';
+import React, { useEffect, useState, useCallback, useRef, useMemo, useDeferredValue } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { inventarioService, InventarioItem, AlertaStock, MovimientoResponse, MovimientoUpdate, ProductoInventarioItem, AlertaStockProducto, MovimientoProductoResponse, CategoriaInventario, type EntradaInventarioDetalle } from '../services/inventarioService';
 import { productosService, type MonedaInfo } from '../services/productosService';
@@ -104,6 +104,39 @@ const DEPARTAMENTOS: { valor: string; label: string }[] = [
 ];
 const labelDepartamento = (d: string | null | undefined) =>
   DEPARTAMENTOS.find((x) => x.valor === d)?.label ?? (d || null);
+
+// Un solo Intl.NumberFormat para toda la página: `toLocaleString('es-ES')`
+// construye un formateador nuevo en cada llamada y la tabla lo usa miles de
+// veces por render (era parte del costo de ~1,3 s por tecla).
+const nfES = new Intl.NumberFormat('es-ES');
+const fmtES = (n: number) => nfES.format(n);
+
+interface FilaExhibicion {
+  producto_id: number;
+  nombre: string;
+  codigo?: string;
+  fotoUrl?: string;
+  precioUsd: number;
+  stock: number;
+  esExhibicion: boolean;
+}
+
+const buildFilaExhibicion = (p: Product, stock: number): FilaExhibicion => ({
+  producto_id: p.id,
+  nombre: p.nombre,
+  codigo: p.codigo,
+  fotoUrl: p.fotos?.[0]?.url,
+  precioUsd: Number(p.precio_venta_base ?? p.precio_costo_base ?? 0),
+  stock,
+  esExhibicion: !!p.es_exhibicion,
+});
+
+const valorFilaExhibicion = (f: FilaExhibicion) => f.stock * f.precioUsd;
+
+const rowKeyMaterial = (m: Material) => m.id;
+const rowKeyProducto = (p: Product) => p.id;
+const rowKeyExhibicion = (f: FilaExhibicion) => f.producto_id;
+const rowKeyCrudo = (c: Crudo) => c.id;
 
 function parsePagoKey(key: string): { cuentaId: number | null; monedaId: number | null } {
   const [cuentaId, monedaId] = (key || '').split(':');
@@ -800,7 +833,7 @@ export default function Inventario() {
     }
   };
 
-  const handleOpenCrudo = (c: Crudo) => {
+  const handleOpenCrudo = useCallback((c: Crudo) => {
     setSelectedCrudoId(c.id);
     setDetalleTabCrudo('movimiento');
     setMovCrudo({ tipo: 'ENTRADA', fecha: hoyVE(), cantidad: '', observaciones: '' });
@@ -809,7 +842,7 @@ export default function Inventario() {
     if (fotoEditCrudoPreview) URL.revokeObjectURL(fotoEditCrudoPreview);
     setFotoEditCrudoPreview(null);
     refrescarKardexCrudo(c.id);
-  };
+  }, [fotoEditCrudoPreview, refrescarKardexCrudo]);
 
   // Cerrar el modal de crudo con la tecla Escape
   useEffect(() => {
@@ -882,7 +915,7 @@ export default function Inventario() {
   };
 
   // ---- Abrir panel de material (kardex + edición + movimiento) ----
-  const handleOpenMaterial = async (mat: Material) => {
+  const handleOpenMaterial = useCallback(async (mat: Material) => {
     if (cuentasPago.length === 0) void cargarCuentasPago();
     setSelectedMaterialId(mat.id);
     setDetalleTab('movimiento');
@@ -919,7 +952,7 @@ export default function Inventario() {
     } finally {
       setLoadingKardex(false);
     }
-  };
+  }, [cuentasPago.length, cargarCuentasPago]);
 
   // ---- Editar / anular una ENTRADA manual (stock + gasto + caja) ----
   const recargarKardexMaterial = async (materialId: number) => {
@@ -1432,7 +1465,7 @@ export default function Inventario() {
   }, []);
 
   // ---- Abrir panel de producto ----
-  const handleOpenProducto = (p: { id: number }) => {
+  const handleOpenProducto = useCallback((p: { id: number }) => {
     if (cuentasPago.length === 0) void cargarCuentasPago();
     setSelectedProductoId(p.id);
     setDetalleTabProducto('movimiento');
@@ -1451,7 +1484,7 @@ export default function Inventario() {
     setPagosExtraProducto([]);
     setMontoPrincipalProducto('');
     refrescarKardexProducto(p.id);
-  };
+  }, [cuentasPago.length, cargarCuentasPago, productosTodos, productosExh, productos, tab, ubicaciones, refrescarKardexProducto]);
 
   // Cerrar el modal de producto con la tecla Escape
   useEffect(() => {
@@ -1831,119 +1864,165 @@ export default function Inventario() {
   };
 
   // ---- Vistas derivadas ----
+  // El buscador actualiza su valor de inmediato; el filtrado y la tabla usan
+  // el valor diferido para que cada tecla no bloquee el hilo principal.
+  const deferredSearch = useDeferredValue(search);
+  const deferredSearchProducto = useDeferredValue(searchProducto);
+  const deferredSearchExhibicion = useDeferredValue(searchExhibicion);
+
   // Un material puede tener stock en VARIAS ubicaciones (depósito, exhibición…):
   // se agrupan todas las filas para mostrar el stock TOTAL y el desglose.
-  const stockPorMaterial = new Map<number, InventarioItem[]>();
-  inventario.forEach(item => {
-    const arr = stockPorMaterial.get(item.material_id) ?? [];
-    arr.push(item);
-    stockPorMaterial.set(item.material_id, arr);
-  });
+  const stockPorMaterial = useMemo(() => {
+    const map = new Map<number, InventarioItem[]>();
+    inventario.forEach(item => {
+      const arr = map.get(item.material_id) ?? [];
+      arr.push(item);
+      map.set(item.material_id, arr);
+    });
+    return map;
+  }, [inventario]);
 
   // Mapa material → categoría (desde el stock o desde el catálogo de materiales)
-  const categoriaDeMaterial = (m: Material) =>
-    categoriasMaterial.find(c => c.id === m.categoria_inventario_id)?.nombre ?? null;
+  const categoriaDeMaterial = useCallback(
+    (m: Material) =>
+      categoriasMaterial.find(c => c.id === m.categoria_inventario_id)?.nombre ?? null,
+    [categoriasMaterial],
+  );
 
-  const filteredInv = [...materiales]
-    .sort((a, b) => a.nombre.localeCompare(b.nombre, 'es'))
-    .filter((mat) => mat.nombre.toLowerCase().includes(search.toLowerCase()))
-    .filter((mat) => !filtroCatMaterial || mat.categoria_inventario_id === filtroCatMaterial)
-    .filter((mat) =>
-      !filtroDepto
-        ? true
-        : filtroDepto === 'GENERAL'
-          ? !mat.departamento
-          : mat.departamento === filtroDepto,
-    );
+  const filteredInv = useMemo(() => {
+    const term = deferredSearch.toLowerCase();
+    return [...materiales]
+      .sort((a, b) => a.nombre.localeCompare(b.nombre, 'es'))
+      .filter((mat) => mat.nombre.toLowerCase().includes(term))
+      .filter((mat) => !filtroCatMaterial || mat.categoria_inventario_id === filtroCatMaterial)
+      .filter((mat) =>
+        !filtroDepto
+          ? true
+          : filtroDepto === 'GENERAL'
+            ? !mat.departamento
+            : mat.departamento === filtroDepto,
+      );
+  }, [materiales, deferredSearch, filtroCatMaterial, filtroDepto]);
 
-  const stockPorProducto = new Map<number, ProductoInventarioItem[]>();
-  invProductos.forEach(item => {
-    const arr = stockPorProducto.get(item.producto_id) ?? [];
-    arr.push(item);
-    stockPorProducto.set(item.producto_id, arr);
-  });
+  const stockPorProducto = useMemo(() => {
+    const map = new Map<number, ProductoInventarioItem[]>();
+    invProductos.forEach(item => {
+      const arr = map.get(item.producto_id) ?? [];
+      arr.push(item);
+      map.set(item.producto_id, arr);
+    });
+    return map;
+  }, [invProductos]);
 
   // Productos comprados para revender. PLÁSTICOS vive en su pestaña propia:
   // se separa por categoría de inventario (misma mecánica de stock/venta).
   // Las líneas (HOGAR / DURARESINA) son categorías PLÁSTICOS*.
-  const categoriasPlasticosIds = new Set(
-    categoriasProducto.filter(c => esNombrePlasticos(c.nombre)).map(c => c.id)
+  const categoriasPlasticosIds = useMemo(
+    () => new Set(categoriasProducto.filter(c => esNombrePlasticos(c.nombre)).map(c => c.id)),
+    [categoriasProducto],
   );
-  const esProductoPlastico = (p: Product) =>
-    categoriasPlasticosIds.size > 0 && p.categoria_inventario_id != null && categoriasPlasticosIds.has(p.categoria_inventario_id);
-  const productosReventa = productos.filter(p => p.es_reventa && !esProductoPlastico(p));
-  const terminoProducto = searchProducto.toLowerCase();
-  // La búsqueda cubre nombre y código (el código es clave para las promociones).
-  const coincideProducto = (p: Product) =>
-    p.nombre.toLowerCase().includes(terminoProducto) ||
-    (p.codigo || '').toLowerCase().includes(terminoProducto);
-  const filteredProductos = [...productosReventa]
-    .sort((a, b) => a.nombre.localeCompare(b.nombre, 'es'))
-    .filter(coincideProducto)
-    .filter((p) => !filtroCatProducto || p.categoria_inventario_id === filtroCatProducto);
-  const productosPlasticos = productos.filter(p => p.es_reventa && esProductoPlastico(p));
-  const filteredProductosPlasticos = [...productosPlasticos]
-    .sort((a, b) => a.nombre.localeCompare(b.nombre, 'es'))
-    .filter(coincideProducto)
-    .filter((p) => !filtroCatProducto || p.categoria_inventario_id === filtroCatProducto);
-  const idsProductosPlasticos = new Set(productosPlasticos.map(p => p.id));
-  const alertasPlasticos = alertasProductos.filter(a => idsProductosPlasticos.has(a.producto_id));
-  const alertasReventa = alertasProductos.filter(a => !idsProductosPlasticos.has(a.producto_id));
+  const esProductoPlastico = useCallback(
+    (p: Product) =>
+      categoriasPlasticosIds.size > 0 && p.categoria_inventario_id != null && categoriasPlasticosIds.has(p.categoria_inventario_id),
+    [categoriasPlasticosIds],
+  );
+  const productosReventa = useMemo(
+    () => productos.filter(p => p.es_reventa && !esProductoPlastico(p)),
+    [productos, esProductoPlastico],
+  );
+  const filteredProductos = useMemo(() => {
+    const term = deferredSearchProducto.toLowerCase();
+    // La búsqueda cubre nombre y código (el código es clave para las promociones).
+    const coincideProducto = (p: Product) =>
+      p.nombre.toLowerCase().includes(term) || (p.codigo || '').toLowerCase().includes(term);
+    return [...productosReventa]
+      .sort((a, b) => a.nombre.localeCompare(b.nombre, 'es'))
+      .filter(coincideProducto)
+      .filter((p) => !filtroCatProducto || p.categoria_inventario_id === filtroCatProducto);
+  }, [productosReventa, deferredSearchProducto, filtroCatProducto]);
+  const productosPlasticos = useMemo(
+    () => productos.filter(p => p.es_reventa && esProductoPlastico(p)),
+    [productos, esProductoPlastico],
+  );
+  const filteredProductosPlasticos = useMemo(() => {
+    const term = deferredSearchProducto.toLowerCase();
+    const coincideProducto = (p: Product) =>
+      p.nombre.toLowerCase().includes(term) || (p.codigo || '').toLowerCase().includes(term);
+    return [...productosPlasticos]
+      .sort((a, b) => a.nombre.localeCompare(b.nombre, 'es'))
+      .filter(coincideProducto)
+      .filter((p) => !filtroCatProducto || p.categoria_inventario_id === filtroCatProducto);
+  }, [productosPlasticos, deferredSearchProducto, filtroCatProducto]);
+  const idsProductosPlasticos = useMemo(
+    () => new Set(productosPlasticos.map(p => p.id)),
+    [productosPlasticos],
+  );
+  const alertasPlasticos = useMemo(
+    () => alertasProductos.filter(a => idsProductosPlasticos.has(a.producto_id)),
+    [alertasProductos, idsProductosPlasticos],
+  );
+  const alertasReventa = useMemo(
+    () => alertasProductos.filter(a => !idsProductosPlasticos.has(a.producto_id)),
+    [alertasProductos, idsProductosPlasticos],
+  );
 
   // ---- Exhibición: piezas del showroom ----
   // Fuente: productos marcados es_exhibicion (aunque aún no tengan stock) +
   // productos del catálogo con stock en ubicaciones tipo "EXHIBIC...".
-  const ubicacionesExhibicion = ubicaciones.filter(u => esNombreExhibicion(u.nombre));
-  const stockExhPorProducto = new Map<number, ProductoInventarioItem[]>();
-  invProductos.forEach(item => {
-    if (esNombreExhibicion(item.ubicacion_nombre)) {
-      const arr = stockExhPorProducto.get(item.producto_id) ?? [];
-      arr.push(item);
-      stockExhPorProducto.set(item.producto_id, arr);
+  const ubicacionesExhibicion = useMemo(
+    () => ubicaciones.filter(u => esNombreExhibicion(u.nombre)),
+    [ubicaciones],
+  );
+  const stockExhPorProducto = useMemo(() => {
+    const map = new Map<number, ProductoInventarioItem[]>();
+    invProductos.forEach(item => {
+      if (esNombreExhibicion(item.ubicacion_nombre)) {
+        const arr = map.get(item.producto_id) ?? [];
+        arr.push(item);
+        map.set(item.producto_id, arr);
+      }
+    });
+    return map;
+  }, [invProductos]);
+  const filasExhibicion = useMemo(() => {
+    const filas: FilaExhibicion[] = [];
+    const vistos = new Set<number>();
+    for (const p of productosExh) {
+      // Las dadas de baja (vendidas/agotadas) desaparecen del listado.
+      if (!p.es_exhibicion || p.activo === false) continue;
+      const stock = (stockExhPorProducto.get(p.id) ?? []).reduce(
+        (a, f) => a + (parseFloat(String(f.cantidad)) || 0),
+        0,
+      );
+      filas.push(buildFilaExhibicion(p, stock));
+      vistos.add(p.id);
     }
-  });
-  interface FilaExhibicion {
-    producto_id: number;
-    nombre: string;
-    codigo?: string;
-    fotoUrl?: string;
-    precioUsd: number;
-    stock: number;
-    esExhibicion: boolean;
-  }
-  const buildFilaExhibicion = (p: Product, stock: number): FilaExhibicion => ({
-    producto_id: p.id,
-    nombre: p.nombre,
-    codigo: p.codigo,
-    fotoUrl: p.fotos?.[0]?.url,
-    precioUsd: Number(p.precio_venta_base ?? p.precio_costo_base ?? 0),
-    stock,
-    esExhibicion: !!p.es_exhibicion,
-  });
-  const filasExhibicion: FilaExhibicion[] = [];
-  const vistosExh = new Set<number>();
-  for (const p of productosExh) {
-    // Las dadas de baja (vendidas/agotadas) desaparecen del listado.
-    if (!p.es_exhibicion || p.activo === false) continue;
-    const filas = stockExhPorProducto.get(p.id) ?? [];
-    filasExhibicion.push(buildFilaExhibicion(p, filas.reduce((a, f) => a + (parseFloat(String(f.cantidad)) || 0), 0)));
-    vistosExh.add(p.id);
-  }
-  for (const [pid, filas] of stockExhPorProducto) {
-    if (vistosExh.has(pid)) continue;
-    const p = productosExh.find(x => x.id === pid) ?? productosTodos.find(x => x.id === pid);
-    if (!p) continue;
-    filasExhibicion.push(buildFilaExhibicion(p, filas.reduce((a, f) => a + (parseFloat(String(f.cantidad)) || 0), 0)));
-  }
-  const filasExhibicionFiltradas = filasExhibicion
-    .filter(f => {
-      const q = searchExhibicion.toLowerCase().trim();
-      if (!q) return true;
-      return f.nombre.toLowerCase().includes(q) || String(f.producto_id).includes(q);
-    })
-    .sort((a, b) => a.nombre.localeCompare(b.nombre, 'es'));
-  const piezasEnExhibicion = filasExhibicionFiltradas.reduce((a, f) => a + f.stock, 0);
-  const valorExhibicion = filasExhibicionFiltradas.reduce((a, f) => a + f.stock * f.precioUsd, 0);
+    for (const [pid, filasStock] of stockExhPorProducto) {
+      if (vistos.has(pid)) continue;
+      const p = productosExh.find(x => x.id === pid) ?? productosTodos.find(x => x.id === pid);
+      if (!p) continue;
+      const stock = filasStock.reduce((a, f) => a + (parseFloat(String(f.cantidad)) || 0), 0);
+      filas.push(buildFilaExhibicion(p, stock));
+    }
+    return filas;
+  }, [productosExh, productosTodos, stockExhPorProducto]);
+  const filasExhibicionFiltradas = useMemo(() => {
+    const q = deferredSearchExhibicion.toLowerCase().trim();
+    return filasExhibicion
+      .filter(f => {
+        if (!q) return true;
+        return f.nombre.toLowerCase().includes(q) || String(f.producto_id).includes(q);
+      })
+      .sort((a, b) => a.nombre.localeCompare(b.nombre, 'es'));
+  }, [filasExhibicion, deferredSearchExhibicion]);
+  const piezasEnExhibicion = useMemo(
+    () => filasExhibicionFiltradas.reduce((a, f) => a + f.stock, 0),
+    [filasExhibicionFiltradas],
+  );
+  const valorExhibicion = useMemo(
+    () => filasExhibicionFiltradas.reduce((a, f) => a + valorFilaExhibicion(f), 0),
+    [filasExhibicionFiltradas],
+  );
 
   const materialSeleccionado = materiales.find(m => m.id === selectedMaterialId);
   const productoSeleccionado =
@@ -1954,7 +2033,7 @@ export default function Inventario() {
   const inputCls = "w-full bg-yeikar-tertiary/20 border border-yeikar-secondary-light/10 rounded-xl p-2.5 text-sm text-yeikar-neutral focus:outline-none focus:border-yeikar-primary font-mono";
   const selectCls = "w-full bg-yeikar-tertiary/20 border border-yeikar-secondary-light/10 rounded-xl p-2.5 text-sm text-yeikar-neutral focus:outline-none focus:border-yeikar-primary";
 
-  const stockPill = (tieneStock: boolean, cantidad: number, isLowStock: boolean) => (
+  const stockPill = useCallback((tieneStock: boolean, cantidad: number, isLowStock: boolean) => (
     <span
       className={`px-2.5 py-0.5 rounded-full text-xs font-bold whitespace-nowrap ${
         !tieneStock || isLowStock
@@ -1962,17 +2041,17 @@ export default function Inventario() {
           : 'bg-yeikar-tertiary text-yeikar-secondary border border-yeikar-secondary-light/15'
       }`}
     >
-      {tieneStock ? cantidad.toLocaleString('es-ES') : '0'}
+      {tieneStock ? fmtES(cantidad) : '0'}
     </span>
-  );
+  ), []);
 
-  const insumoStock = (m: Material) => {
+  const insumoStock = useCallback((m: Material) => {
     const filas = stockPorMaterial.get(m.id) ?? [];
     const c = filas.reduce((a, f) => a + (parseFloat(String(f.cantidad)) || 0), 0);
     return { filas, s: filas[0], c, low: c <= (m.stock_minimo ?? 8) };
-  };
+  }, [stockPorMaterial]);
 
-  const crudoColumns: DataColumn<Crudo>[] = [
+  const crudoColumns = useMemo<DataColumn<Crudo>[]>(() => [
     {
       key: 'nombre',
       header: 'Ítem',
@@ -1991,7 +2070,7 @@ export default function Inventario() {
     {
       key: 'cantidad',
       header: 'Stock',
-      render: (c) => <span className="font-mono text-xs font-bold text-yeikar-secondary">{c.cantidad.toLocaleString('es-ES')}</span>,
+      render: (c) => <span className="font-mono text-xs font-bold text-yeikar-secondary">{fmtES(c.cantidad)}</span>,
       mobileLabel: 'Stock',
     },
     {
@@ -1999,7 +2078,7 @@ export default function Inventario() {
       header: 'Costo c/u (COP)',
       render: (c) => (
         <span className="font-mono text-xs text-yeikar-neutral/70">
-          {c.costo_unitario != null ? `$${Number(c.costo_unitario).toLocaleString('es-ES')}` : '—'}
+          {c.costo_unitario != null ? `$${fmtES(Number(c.costo_unitario))}` : '—'}
         </span>
       ),
       mobileLabel: 'Costo c/u',
@@ -2022,13 +2101,16 @@ export default function Inventario() {
         </div>
       ),
     },
-  ];
+  ], []);
 
-  const filteredCrudo = [...crudo].sort((a, b) =>
-    a.nombre.toLowerCase().localeCompare(b.nombre.toLowerCase(), 'es'),
+  const filteredCrudo = useMemo(
+    () => [...crudo].sort((a, b) =>
+      a.nombre.toLowerCase().localeCompare(b.nombre.toLowerCase(), 'es'),
+    ),
+    [crudo],
   );
 
-  const insumoColumns: DataColumn<Material>[] = [
+  const insumoColumns = useMemo<DataColumn<Material>[]>(() => [
     {
       key: 'nombre',
       header: 'Material',
@@ -2081,7 +2163,7 @@ export default function Inventario() {
               <div key={f.id} className="text-[11px] text-yeikar-neutral/70 whitespace-nowrap">
                 {f.ubicacion_nombre}:{' '}
                 <span className="font-mono font-semibold text-yeikar-secondary">
-                  {(parseFloat(String(f.cantidad)) || 0).toLocaleString('es-ES')}
+                  {fmtES(parseFloat(String(f.cantidad)) || 0)}
                 </span>
               </div>
             ))}
@@ -2103,7 +2185,7 @@ export default function Inventario() {
       key: 'min',
       header: 'Stock Mín.',
       render: (m) => (
-        <span className="font-mono text-xs text-yeikar-neutral/60">{(m.stock_minimo ?? 8).toLocaleString('es-ES')}</span>
+        <span className="font-mono text-xs text-yeikar-neutral/60">{fmtES(m.stock_minimo ?? 8)}</span>
       ),
       mobileLabel: 'Mínimo',
     },
@@ -2118,24 +2200,26 @@ export default function Inventario() {
       header: 'Precio Unitario',
       render: (m) => (
         <span className="font-mono text-xs text-yeikar-neutral/60">
-          {m.costo_base > 0 ? m.costo_base.toLocaleString('es-ES') : <span className="italic text-yeikar-neutral/30">Sin precio</span>}
+          {m.costo_base > 0 ? fmtES(m.costo_base) : <span className="italic text-yeikar-neutral/30">Sin precio</span>}
         </span>
       ),
       mobileLabel: 'Precio',
     },
-  ];
+  ], [categoriaDeMaterial, insumoStock, stockPill]);
 
-  const productoStock = (p: Product) => {
+  const productoStock = useCallback((p: Product) => {
     const filas = stockPorProducto.get(p.id) ?? [];
     const c = filas.reduce((a, f) => a + (parseFloat(String(f.cantidad)) || 0), 0);
     return { filas, s: filas[0], c, low: c <= (p.stock_minimo ?? 8) };
-  };
+  }, [stockPorProducto]);
 
   /** Prefijo del precio según la moneda declarada del producto ($ para COP). */
-  const simboloMonedaProducto = (p: Product) =>
-    p.moneda && p.moneda.codigo !== 'COP' ? `${p.moneda.simbolo} ` : '$';
+  const simboloMonedaProducto = useCallback(
+    (p: Product) => p.moneda && p.moneda.codigo !== 'COP' ? `${p.moneda.simbolo} ` : '$',
+    [],
+  );
 
-  const productoColumns: DataColumn<Product>[] = [
+  const productoColumns = useMemo<DataColumn<Product>[]>(() => [
     {
       key: 'nombre',
       header: 'Producto',
@@ -2161,7 +2245,7 @@ export default function Inventario() {
               <div key={f.id} className="text-[11px] text-yeikar-neutral/70 whitespace-nowrap">
                 {f.ubicacion_nombre}:{' '}
                 <span className="font-mono font-semibold text-yeikar-secondary">
-                  {(parseFloat(String(f.cantidad)) || 0).toLocaleString('es-ES')}
+                  {fmtES(parseFloat(String(f.cantidad)) || 0)}
                 </span>
               </div>
             ))}
@@ -2183,7 +2267,7 @@ export default function Inventario() {
       key: 'min',
       header: 'Stock Mín.',
       render: (p) => (
-        <span className="font-mono text-xs text-yeikar-neutral/60">{(p.stock_minimo ?? 8).toLocaleString('es-ES')}</span>
+        <span className="font-mono text-xs text-yeikar-neutral/60">{fmtES(p.stock_minimo ?? 8)}</span>
       ),
       mobileLabel: 'Mínimo',
     },
@@ -2193,7 +2277,7 @@ export default function Inventario() {
       render: (p) => {
         const { s } = productoStock(p);
         return s?.costo_promedio ? (
-          <span className="font-mono text-xs text-yeikar-neutral/60">{simboloMonedaProducto(p)}{Number(s.costo_promedio).toLocaleString('es-ES')}</span>
+          <span className="font-mono text-xs text-yeikar-neutral/60">{simboloMonedaProducto(p)}{fmtES(Number(s.costo_promedio))}</span>
         ) : (
           <span className="italic text-yeikar-neutral/30">—</span>
         );
@@ -2206,7 +2290,7 @@ export default function Inventario() {
       render: (p) => (
         p.precio_venta_base != null && Number(p.precio_venta_base) > 0 ? (
           <span className="font-mono text-xs font-bold text-yeikar-secondary">
-            {simboloMonedaProducto(p)}{Number(p.precio_venta_base).toLocaleString('es-ES')}
+            {simboloMonedaProducto(p)}{fmtES(Number(p.precio_venta_base))}
           </span>
         ) : (
           <span className="italic text-yeikar-neutral/30">—</span>
@@ -2214,12 +2298,9 @@ export default function Inventario() {
       ),
       mobileLabel: 'Precio venta',
     },
-  ];
+  ], [productoStock, simboloMonedaProducto, stockPill]);
 
-  /** Valor de una pieza de exhibición (cantidad × precio USD de referencia). */
-  const valorFilaExhibicion = (f: FilaExhibicion) => f.stock * f.precioUsd;
-
-  const exhibicionColumns: DataColumn<FilaExhibicion>[] = [
+  const exhibicionColumns = useMemo<DataColumn<FilaExhibicion>[]>(() => [
     {
       key: 'id',
       header: 'ID',
@@ -2251,7 +2332,7 @@ export default function Inventario() {
       header: 'Precio (USD)',
       render: (f) =>
         f.precioUsd > 0 ? (
-          <span className="font-mono text-xs text-yeikar-neutral/60">US$ {f.precioUsd.toLocaleString('es-ES')}</span>
+          <span className="font-mono text-xs text-yeikar-neutral/60">US$ {fmtES(f.precioUsd)}</span>
         ) : (
           <span className="text-xs italic text-yeikar-neutral/30">—</span>
         ),
@@ -2262,7 +2343,7 @@ export default function Inventario() {
       header: 'Cantidad',
       render: (f) =>
         f.stock > 0 ? (
-          <span className="font-mono text-xs font-bold text-yeikar-secondary">{f.stock.toLocaleString('es-ES')}</span>
+          <span className="font-mono text-xs font-bold text-yeikar-secondary">{fmtES(f.stock)}</span>
         ) : (
           <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-red-50 text-red-700 border border-red-200 whitespace-nowrap">Sin stock</span>
         ),
@@ -2272,11 +2353,69 @@ export default function Inventario() {
       key: 'valor',
       header: 'Valor',
       render: (f) => (
-        <span className="font-mono text-xs font-bold text-yeikar-secondary">US$ {valorFilaExhibicion(f).toLocaleString('es-ES')}</span>
+        <span className="font-mono text-xs font-bold text-yeikar-secondary">US$ {fmtES(valorFilaExhibicion(f))}</span>
       ),
       mobileLabel: 'Valor',
     },
-  ];
+  ], []);
+
+  const cardBadgeInsumo = useCallback((m: Material) => {
+    const { c, low } = insumoStock(m);
+    return stockPill(c > 0, c, low);
+  }, [insumoStock, stockPill]);
+
+  const cardBadgeProducto = useCallback((p: Product) => {
+    const { c, low } = productoStock(p);
+    return stockPill(c > 0, c, low);
+  }, [productoStock, stockPill]);
+
+  const cardBadgeExhibicion = useCallback((f: FilaExhibicion) =>
+    f.stock > 0 ? (
+      <span className="font-mono text-xs font-bold text-yeikar-secondary">×{fmtES(f.stock)}</span>
+    ) : (
+      <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-red-50 text-red-700 border border-red-200">Sin stock</span>
+    ), []);
+
+  const cardBadgeCrudo = useCallback((c: Crudo) => (
+    <span className="font-mono text-xs font-bold text-yeikar-secondary">{fmtES(c.cantidad)}</span>
+  ), []);
+
+  const handleOpenExhibicion = useCallback(
+    (f: FilaExhibicion) => handleOpenProducto({ id: f.producto_id }),
+    [handleOpenProducto],
+  );
+
+  const emptyInsumos = useMemo(() => (
+    <div className="p-8 text-center text-sm italic text-yeikar-neutral/40">
+      {deferredSearch ? `Sin resultados para "${deferredSearch}"` : 'No hay materiales registrados. Haz clic en "Nuevo Material" para comenzar.'}
+    </div>
+  ), [deferredSearch]);
+
+  const emptyExhibicion = useMemo(() => (
+    <div className="p-8 text-center text-sm italic text-yeikar-neutral/40">
+      {deferredSearchExhibicion
+        ? `Sin resultados para "${deferredSearchExhibicion}"`
+        : 'No hay piezas en exhibición. Usa "Nueva Pieza" para registrar una (nombre, precio y costo en dólares).'}
+    </div>
+  ), [deferredSearchExhibicion]);
+
+  const emptyCrudo = useMemo(() => (
+    <div className="p-8 text-center text-sm italic text-yeikar-neutral/40">
+      No hay ítems en crudo. Crea uno con "Nuevo en Crudo". Luego usa "Nueva Producción" para registrar su fabricación y consumos.
+    </div>
+  ), []);
+
+  const emptyProductos = useMemo(() => (
+    <div className="p-8 text-center text-sm italic text-yeikar-neutral/40">
+      {deferredSearchProducto ? `Sin resultados para "${deferredSearchProducto}"` : 'No hay productos de reventa (colchones, neveras, etc.). Marca un producto como "Reventa" en Productos.'}
+    </div>
+  ), [deferredSearchProducto]);
+
+  const emptyPlasticos = useMemo(() => (
+    <div className="p-8 text-center text-sm italic text-yeikar-neutral/40">
+      {deferredSearchProducto ? `Sin resultados para "${deferredSearchProducto}"` : 'No hay productos de plástico. Crea uno con "Nuevo Producto de Plástico" (se compran y se revenden).'}
+    </div>
+  ), [deferredSearchProducto]);
 
   return (
     <div className="space-y-8">
@@ -2593,17 +2732,10 @@ export default function Inventario() {
             <ResponsiveDataTable
               columns={insumoColumns}
               rows={filteredInv}
-              rowKey={(m) => m.id}
-              cardBadge={(m) => {
-                const { c, low } = insumoStock(m);
-                return stockPill(c > 0, c, low);
-              }}
-              onRowClick={(m) => handleOpenMaterial(m)}
-              empty={
-                <div className="p-8 text-center text-sm italic text-yeikar-neutral/40">
-                  {search ? `Sin resultados para "${search}"` : 'No hay materiales registrados. Haz clic en "Nuevo Material" para comenzar.'}
-                </div>
-              }
+              rowKey={rowKeyMaterial}
+              cardBadge={cardBadgeInsumo}
+              onRowClick={handleOpenMaterial}
+              empty={emptyInsumos}
             />
           ) : tab === 'exhibicion' ? (
             <>
@@ -2615,70 +2747,38 @@ export default function Inventario() {
               <ResponsiveDataTable
                 columns={exhibicionColumns}
                 rows={filasExhibicionFiltradas}
-                rowKey={(f) => f.producto_id}
-                cardBadge={(f) =>
-                  f.stock > 0 ? (
-                    <span className="font-mono text-xs font-bold text-yeikar-secondary">×{f.stock.toLocaleString('es-ES')}</span>
-                  ) : (
-                    <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-red-50 text-red-700 border border-red-200">Sin stock</span>
-                  )
-                }
-                onRowClick={(f) => handleOpenProducto({ id: f.producto_id })}
-                empty={
-                  <div className="p-8 text-center text-sm italic text-yeikar-neutral/40">
-                    {searchExhibicion
-                      ? `Sin resultados para "${searchExhibicion}"`
-                      : 'No hay piezas en exhibición. Usa "Nueva Pieza" para registrar una (nombre, precio y costo en dólares).'}
-                  </div>
-                }
+                rowKey={rowKeyExhibicion}
+                cardBadge={cardBadgeExhibicion}
+                onRowClick={handleOpenExhibicion}
+                empty={emptyExhibicion}
               />
             </>
           ) : tab === 'crudo' ? (
             <ResponsiveDataTable
               columns={crudoColumns}
               rows={filteredCrudo}
-              rowKey={(c) => c.id}
-              cardBadge={(c) => (
-                <span className="font-mono text-xs font-bold text-yeikar-secondary">{c.cantidad.toLocaleString('es-ES')}</span>
-              )}
-              onRowClick={(c) => handleOpenCrudo(c)}
-              empty={
-                <div className="p-8 text-center text-sm italic text-yeikar-neutral/40">
-                  No hay ítems en crudo. Crea uno con "Nuevo en Crudo"". Luego usa "Nueva Producción" para registrar su fabricación y consumos.
-                </div>
-              }
+              rowKey={rowKeyCrudo}
+              cardBadge={cardBadgeCrudo}
+              onRowClick={handleOpenCrudo}
+              empty={emptyCrudo}
             />
           ) : tab === 'plasticos' ? (
             <ResponsiveDataTable
               columns={productoColumns}
               rows={filteredProductosPlasticos}
-              rowKey={(p) => p.id}
-              cardBadge={(p) => {
-                const { c, low } = productoStock(p);
-                return stockPill(c > 0, c, low);
-              }}
-              onRowClick={(p) => handleOpenProducto(p)}
-              empty={
-                <div className="p-8 text-center text-sm italic text-yeikar-neutral/40">
-                  {searchProducto ? `Sin resultados para "${searchProducto}"` : 'No hay productos de plástico. Crea uno con "Nuevo Producto de Plástico" (se compran y se revenden).'}
-                </div>
-              }
+              rowKey={rowKeyProducto}
+              cardBadge={cardBadgeProducto}
+              onRowClick={handleOpenProducto}
+              empty={emptyPlasticos}
             />
           ) : (
             <ResponsiveDataTable
               columns={productoColumns}
               rows={filteredProductos}
-              rowKey={(p) => p.id}
-              cardBadge={(p) => {
-                const { c, low } = productoStock(p);
-                return stockPill(c > 0, c, low);
-              }}
-              onRowClick={(p) => handleOpenProducto(p)}
-              empty={
-                <div className="p-8 text-center text-sm italic text-yeikar-neutral/40">
-                  {searchProducto ? `Sin resultados para "${searchProducto}"` : 'No hay productos de reventa (colchones, neveras, etc.). Marca un producto como "Reventa" en Productos.'}
-                </div>
-              }
+              rowKey={rowKeyProducto}
+              cardBadge={cardBadgeProducto}
+              onRowClick={handleOpenProducto}
+              empty={emptyProductos}
             />
           )}
         </div>

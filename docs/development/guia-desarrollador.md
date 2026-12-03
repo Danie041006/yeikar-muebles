@@ -804,14 +804,16 @@ configurable), **`metodo_caja`** (cuenta catalogo: `nombre`, `codigo` único,
   Egresos = Gastos generales + Compras `RECIBIDA` + Mano de obra `pagado=True`
   (la MO se paga SIEMPRE en COP). Ingresos = Pagos del mes (con su
   `monto_en_moneda_base` congelado).
-- `GET /informe-mensual?mes=YYYY-MM` → el informe completo: **Control Interno
-  de Ingresos** (líneas de venta con costo/ganancia/descuento + devoluciones
-  como líneas negativas), **Resumen del mes** (ingresos − egresos =
-  disponible), **Estado de Resultados** (ventas contado/crédito, inventarios
-  inicial u/final desde `concepto_reporte`, compras, gastos por categoría) y
-  **Pendientes de pago** al cierre. Nota: los saldos de caja se exponen aparte
-  (`saldos_caja`) y **NO** se suman a inventarios finales (había fabricado
-  utilidad ficticia).
+- `GET /informe-mensual?mes=YYYY-MM` (`informe_mensual.py`) → **cierre por
+  moneda**: caja por cuenta (mismo signo que el Libro de caja), ventas
+  contado/crédito, cartera por pedido con abonos/descuentos **al corte**,
+  gastos por clasificación y resultado. La CAJA y los PENDIENTES usan el cierre
+  del mes seleccionado; los cobros/gastos de miles se fechan como se
+  registraron. Si una venta no tiene tasa manual o costo verificable, su
+  equivalente/utilidad queda `null` con el motivo, nunca inventado. `saldos_caja`
+  y los inventarios manuales (`corte_registrado`) son datos separados.
+- `GET /cuenta/libro?...&moneda=USD`: filtra una cuenta a su moneda real (una
+  cuenta antigua puede tener movimientos en divisas distintas).
 - `GET /rentabilidad-producto` → margen = precio promedio de venta − costo
   promedio de producción (de órdenes FINALIZADA, `CostoProduccion.costo_total`).
 - `GET /alertas-stock?umbral=`.
@@ -912,6 +914,15 @@ caja), y marca la nómina `ANULADA`.
 (draft sin guardar), CRUD, `GET /saldos-aguinaldo` (saldo por empleado),
 edición del borrador (detalle, líneas manuales, conceptos varios — solo en
 `BORRADOR`), `POST /{id}/pagar`, `POST /{id}/anular`.
+
+**Nómina histórica (planillas ya pagadas):** `scripts/importar_nominas_historicas.py`
+(dry-run por defecto; `--aplicar` guarda el lote en una transacción) registra una
+`Nomina` con estado `HISTORICA` por cada salida de caja existente. Guarda el
+detalle original en `nomina.historico` (fichas, trabajos, aguinaldo anotado,
+diferencia) y la referencia `movimiento_caja_historico_id`; **no crea gastos ni
+movimientos de caja**. La UI muestra el desglose por trabajador y el enlace al
+Libro. Pagar/anular una histórica y crear borradores que se solapen con ella
+están bloqueados.
 
 ### 8.19. `auditoria`
 

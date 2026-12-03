@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import {
-  getGastos, getTiposGasto, getMonedas, createGasto, deleteGasto, createTipoGasto, getAreas,
+  getGasto, getGastos, getTiposGasto, getMonedas, createGasto, deleteGasto, createTipoGasto, getAreas,
   Gasto, GastoCreate, TipoGasto, Moneda, Area,
   CLASIFICACIONES_GASTO, nombreClasificacion,
 } from '../services/gastoService';
@@ -46,6 +47,8 @@ const hoy = () => hoyVE();
 
 export default function Gastos() {
   const toast = useToast();
+  const [consulta, setConsulta] = useSearchParams();
+  const gastoInforme = Number(consulta.get('gasto')) || undefined;
   const { esAdmin, hasModulo } = useAuth();
   // El saldo de cada cuenta es información del módulo Cuentas. El formulario
   // solo necesita nombre y moneda para elegir el origen/destino del dinero.
@@ -68,6 +71,7 @@ export default function Gastos() {
   const [fechaHasta, setFechaHasta] = useState('');
   const [showModal, setShowModal] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [errorGastoInforme, setErrorGastoInforme] = useState('');
   const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
   const [tipoTexto, setTipoTexto] = useState('');
   const [comprobanteArchivo, setComprobanteArchivo] = useState<File | null>(null);
@@ -110,8 +114,9 @@ export default function Gastos() {
 
   const cargarGastos = useCallback(async () => {
     setLoading(true);
+    setErrorGastoInforme('');
     try {
-      const data = await getGastos({
+      const data = gastoInforme ? [await getGasto(gastoInforme)] : await getGastos({
         categoria: categoria || undefined,
         clasificacion: clasificacionFiltro || undefined,
         area_id: areaFiltro ? Number(areaFiltro) : undefined,
@@ -119,10 +124,14 @@ export default function Gastos() {
         fecha_hasta: fechaHasta || undefined,
       });
       setGastos(data);
+    } catch (error) {
+      if (!gastoInforme) throw error;
+      setGastos([]);
+      setErrorGastoInforme('No se pudo abrir el gasto indicado en el Informe Mensual.');
     } finally {
       setLoading(false);
     }
-  }, [categoria, clasificacionFiltro, fechaDesde, fechaHasta, areaFiltro]);
+  }, [categoria, clasificacionFiltro, fechaDesde, fechaHasta, areaFiltro, gastoInforme]);
 
   const cargarCatalogos = useCallback(async () => {
     const [tipos, monedasData, cuentasData, areasData, resumenData] = await Promise.all([
@@ -632,6 +641,13 @@ export default function Gastos() {
           )
         }
       />
+
+      {gastoInforme && vista === 'gastos' && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-yeikar-secondary-light/20 bg-white p-3 text-sm">
+          <span>{errorGastoInforme || `Gasto #${gastoInforme} · Informe Mensual`}</span>
+          <Button variant="outline" onClick={() => setConsulta({})}>Ver todos los gastos</Button>
+        </div>
+      )}
 
       {/* El "apartadito": Egresos y Gastos ↔ Por Pagar */}
       <div className="flex items-center gap-1 bg-white border border-yeikar-secondary-light/10 rounded-xl p-1 shadow-card w-fit">

@@ -53,6 +53,7 @@ class DetalleVentaResponse(DetalleVentaBase):
     material_id: Optional[int] = None
     tipo_item: str = "FABRICADO"
     costo_unitario: Optional[float] = None
+    costo_moneda_id: Optional[int] = None
     porcentaje_ganancia: Optional[float] = None
     utilidad: Optional[float] = None
     descuento: Optional[float] = None

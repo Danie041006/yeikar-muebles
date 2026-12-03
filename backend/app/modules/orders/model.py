@@ -111,6 +111,7 @@ class DetallePedido(Base):
     cantidad_base = Column(Numeric(14, 4), nullable=True)
     # Snapshot de costos al convertir cotización → pedido
     costo_unitario = Column(Numeric(15, 2), nullable=True)
+    costo_moneda_id = Column(BigInteger, ForeignKey("moneda.id", ondelete="RESTRICT"), nullable=True)
     porcentaje_ganancia = Column(Numeric(5, 2), nullable=True)
     alto = Column(Numeric(10, 2), nullable=True)
     ancho = Column(Numeric(10, 2), nullable=True)

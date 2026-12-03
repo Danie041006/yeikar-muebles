@@ -11,25 +11,31 @@ import {
 } from 'recharts';
 import {
   reportesService,
-  PnLDetail,
+  PnLResponse,
   RentabilidadProductoResponse,
   ReportAlertaStockResponse,
 } from '../services/reportesService';
 import InformeMensual from '../components/InformeMensual';
+import { hoyVE } from '../utils/fechas';
+import { fmtNumero } from '../utils/format';
 
 export default function Reportes() {
   const [activeTab, setActiveTab] = useState<'informe' | 'pnl' | 'rentabilidad' | 'alertas'>('informe');
-  const [selectedMonth, setSelectedMonth] = useState(() => {
-    const d = new Date();
-    const month = String(d.getMonth() + 1).padStart(2, '0');
-    return `${d.getFullYear()}-${month}`;
-  });
-
-  // P&L State
-  const [pnlDetails, setPnlDetails] = useState<PnLDetail[]>([]);
+  const [selectedMonth, setSelectedMonth] = useState(() => hoyVE().slice(0, 7));
+  const [pnlHistorico, setPnlHistorico] = useState<PnLResponse[]>([]);
+  const [pnlMoneda, setPnlMoneda] = useState('COP');
   const [pnlLoading, setPnlLoading] = useState(false);
-  const [chartData, setChartData] = useState<any[]>([]);
-  const [chartLoading, setChartLoading] = useState(false);
+  const [pnlError, setPnlError] = useState(false);
+  const pnlDetails = pnlHistorico.find((mes) => mes.mes === selectedMonth)?.detalles ?? [];
+  const monedasHistorico = [...new Set([pnlMoneda, ...pnlHistorico.flatMap((mes) => mes.detalles.map((d) => d.moneda))])];
+  const chartData = pnlHistorico.map((mes) => {
+    const detalle = mes.detalles.find((d) => d.moneda === pnlMoneda);
+    return {
+      name: mes.mes,
+      Ventas: detalle == null ? null : Number(detalle.ingresos),
+      Costos: detalle?.gastos == null ? null : Number(detalle.gastos),
+    };
+  });
 
   // Rentabilidad State
   const [rentabilidad, setRentabilidad] = useState<RentabilidadProductoResponse[]>([]);
@@ -39,63 +45,25 @@ export default function Reportes() {
   const [alertas, setAlertas] = useState<ReportAlertaStockResponse[]>([]);
   const [alertasLoading, setAlertasLoading] = useState(false);
 
-  // Load P&L for selected month
-  const fetchPnL = async () => {
-    try {
-      setPnlLoading(true);
-      const data = await reportesService.getPnL(selectedMonth);
-      setPnlDetails(data.detalles || []);
-    } catch (error) {
-      console.error('Error fetching P&L:', error);
-      setPnlDetails([]);
-    } finally {
+  useEffect(() => {
+    if (activeTab !== 'pnl') return;
+    let activo = true;
+    setPnlLoading(true);
+    setPnlError(false);
+    setPnlHistorico([]);
+    const [year, month] = selectedMonth.split('-').map(Number);
+    const meses = [5, 4, 3, 2, 1, 0].map((restar) => {
+      const fecha = new Date(year, month - 1 - restar, 1);
+      return `${fecha.getFullYear()}-${String(fecha.getMonth() + 1).padStart(2, '0')}`;
+    });
+    Promise.allSettled(meses.map((mes) => reportesService.getPnL(mes))).then((resultados) => {
+      if (!activo) return;
+      setPnlHistorico(resultados.flatMap((resultado) => resultado.status === 'fulfilled' ? [resultado.value] : []));
+      setPnlError(resultados.some((resultado) => resultado.status === 'rejected'));
       setPnlLoading(false);
-    }
-  };
-
-  // Load last 6 months for chart
-  const fetchChartData = async () => {
-    try {
-      setChartLoading(true);
-      const months: string[] = [];
-      const [yearStr, monthStr] = selectedMonth.split('-');
-      let currentYear = parseInt(yearStr);
-      let currentMonth = parseInt(monthStr);
-
-      for (let i = 5; i >= 0; i--) {
-        let m = currentMonth - i;
-        let y = currentYear;
-        if (m <= 0) {
-          m += 12;
-          y -= 1;
-        }
-        months.push(`${y}-${String(m).padStart(2, '0')}`);
-      }
-
-      const promises = months.map(async (m) => {
-        try {
-          const res = await reportesService.getPnL(m);
-          // Agrupar ingresos y gastos de todas las monedas convirtiendo a un valor base o sumando
-          const ingresos = res.detalles.reduce((acc, curr) => acc + Number(curr.ingresos), 0);
-          const gastos = res.detalles.reduce((acc, curr) => acc + Number(curr.gastos), 0);
-          return {
-            name: m,
-            Ingresos: ingresos,
-            Gastos: gastos,
-          };
-        } catch {
-          return { name: m, Ingresos: 0, Gastos: 0 };
-        }
-      });
-
-      const results = await Promise.all(promises);
-      setChartData(results);
-    } catch (error) {
-      console.error('Error fetching chart data:', error);
-    } finally {
-      setChartLoading(false);
-    }
-  };
+    });
+    return () => { activo = false; };
+  }, [activeTab, selectedMonth]);
 
   // Load Rentabilidad
   const fetchRentabilidad = async () => {
@@ -124,17 +92,12 @@ export default function Reportes() {
   };
 
   useEffect(() => {
-    if (activeTab === 'informe') {
-      // InformeMensual se encarga de sus propios datos
-    } else if (activeTab === 'pnl') {
-      fetchPnL();
-      fetchChartData();
-    } else if (activeTab === 'rentabilidad') {
+    if (activeTab === 'rentabilidad') {
       fetchRentabilidad();
     } else if (activeTab === 'alertas') {
       fetchAlertas();
     }
-  }, [activeTab, selectedMonth]);
+  }, [activeTab]);
 
   return (
     <div className="space-y-8">
@@ -193,7 +156,7 @@ export default function Reportes() {
       </div>
 
       {/* TAB: INFORME MENSUAL */}
-      {activeTab === 'informe' && <InformeMensual />}
+      {activeTab === 'informe' && <InformeMensual mes={selectedMonth} onMes={setSelectedMonth} />}
 
       {/* TAB 1: P&L */}
       {activeTab === 'pnl' && (
@@ -204,12 +167,13 @@ export default function Reportes() {
               <input
                 type="month"
                 value={selectedMonth}
-                onChange={(e) => setSelectedMonth(e.target.value)}
+                onChange={(e) => { if (e.target.value) setSelectedMonth(e.target.value); }}
                 className="bg-yeikar-tertiary/40 border border-yeikar-secondary-light/10 rounded-xl px-4 py-2 text-sm text-yeikar-neutral focus:outline-none focus:border-yeikar-primary"
               />
             </div>
           </div>
 
+          {pnlError && <p role="alert" className="text-sm text-amber-800">Algunos meses no se pudieron cargar.</p>}
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
             {/* Table Detail */}
             <div className="lg:col-span-1 bg-white border border-yeikar-secondary-light/10 rounded-3xl p-5 shadow-sm space-y-4">
@@ -239,30 +203,23 @@ export default function Reportes() {
                       </div>
                       
                       <div className="flex justify-between text-xs">
-                        <span className="text-yeikar-neutral/60">Ingresos (+)</span>
+                        <span className="text-yeikar-neutral/60">Ventas netas (+)</span>
                         <span className="font-mono font-bold text-green-600">
-                          ${Number(detail.ingresos_cop).toLocaleString('es-ES')} COP
+                          {fmtNumero(detail.ingresos, 2)} {detail.moneda}
                         </span>
                       </div>
 
                       <div className="flex justify-between text-xs">
-                        <span className="text-yeikar-neutral/60">Costos/Gastos (-)</span>
+                        <span className="text-yeikar-neutral/60">Costo y gastos (−)</span>
                         <span className="font-mono font-bold text-red-500">
-                          ${Number(detail.gastos_cop).toLocaleString('es-ES')} COP
-                        </span>
-                      </div>
-
-                      <div className="flex justify-between text-xs">
-                        <span className="text-yeikar-neutral/40 italic">Monto original</span>
-                        <span className="font-mono text-yeikar-neutral/50">
-                          {Number(detail.ingresos).toLocaleString('es-ES')} / {Number(detail.gastos).toLocaleString('es-ES')} {detail.moneda}
+                          {detail.gastos == null ? 'Por validar' : `${fmtNumero(detail.gastos, 2)} ${detail.moneda}`}
                         </span>
                       </div>
 
                       <div className="flex justify-between text-sm pt-2 border-t border-dashed border-yeikar-secondary-light/5">
-                        <span className="font-headline font-bold text-yeikar-secondary">Utilidad Neta (COP)</span>
-                        <span className={`font-mono font-bold ${Number(detail.balance_cop) >= 0 ? 'text-green-600' : 'text-red-500'}`}>
-                          ${Number(detail.balance_cop).toLocaleString('es-ES')}
+                        <span className="font-headline font-bold text-yeikar-secondary">Resultado</span>
+                        <span className="font-mono font-bold">
+                          {detail.balance == null ? 'Por validar' : `${fmtNumero(detail.balance, 2)} ${detail.moneda}`}
                         </span>
                       </div>
                     </div>
@@ -274,11 +231,16 @@ export default function Reportes() {
             {/* Recharts chart */}
             <div className="lg:col-span-2 bg-white border border-yeikar-secondary-light/10 rounded-3xl p-5 shadow-sm space-y-4 flex flex-col min-h-[350px]">
               <h3 className="text-base font-bold font-headline text-yeikar-secondary">
-                Histórico de Ingresos vs Costos (Últimos 6 meses)
+                Ventas netas y costos · Últimos 6 meses
               </h3>
-              
+              <label className="flex items-center gap-2 text-sm text-yeikar-secondary">
+                Moneda del gráfico
+                <select className="input w-auto" value={pnlMoneda} onChange={(e) => setPnlMoneda(e.target.value)}>
+                  {monedasHistorico.map((codigo) => <option key={codigo}>{codigo}</option>)}
+                </select>
+              </label>
               <div className="flex-1 min-h-[280px] w-full">
-                {chartLoading ? (
+                {pnlLoading ? (
                   <div className="h-full flex flex-col items-center justify-center space-y-2">
                     <div className="w-8 h-8 border-4 border-yeikar-primary border-t-transparent rounded-full animate-spin"></div>
                     <p className="text-xs font-mono text-yeikar-neutral/50">Generando gráfico...</p>
@@ -291,8 +253,8 @@ export default function Reportes() {
                       <YAxis stroke="#9CA3AF" fontSize={11} tickLine={false} />
                       <Tooltip />
                       <Legend iconType="circle" wrapperStyle={{ fontSize: '12px' }} />
-                      <Bar dataKey="Ingresos" fill="#10B981" radius={[4, 4, 0, 0]} />
-                      <Bar dataKey="Gastos" fill="#EF4444" radius={[4, 4, 0, 0]} />
+                      <Bar dataKey="Ventas" fill="#10B981" radius={[4, 4, 0, 0]} />
+                      <Bar dataKey="Costos" fill="#EF4444" radius={[4, 4, 0, 0]} />
                     </BarChart>
                   </ResponsiveContainer>
                 )}
