@@ -3,11 +3,11 @@ import api from './api';
 export interface PnLDetail {
   moneda: string;
   ingresos: number;
-  gastos: number;
-  balance: number;
-  ingresos_cop?: number;
-  gastos_cop?: number;
-  balance_cop?: number;
+  gastos: number | null;
+  balance: number | null;
+  ingresos_cop?: number | null;
+  gastos_cop?: number | null;
+  balance_cop?: number | null;
 }
 
 export interface PnLResponse {
@@ -213,14 +213,15 @@ export const reportesService = {
 
 // ---------------- Tipos ----------------
 export interface LineaIngresoInforme {
+  venta_id: number | null;
   fecha: string;
   cliente: string;
   cantidad: number;
   producto: string;
   costo_unitario: number;
-  precio_costo: number;
+  precio_costo: number | null;
   porcentaje_ganancia: number | null;
-  utilidad: number;
+  utilidad: number | null;
   precio_venta: number;
   descuento: number;
   moneda: string;
@@ -229,20 +230,21 @@ export interface LineaIngresoInforme {
   tasa_cambio: number | null;
   precio_venta_en_base: number | null;
   es_devolucion: boolean;
+  costo_pendiente: string | null;
 }
 
 export interface TotalesIngresoInforme {
-  precio_costo: number;
-  utilidad: number;
+  precio_costo: number | null;
+  utilidad: number | null;
   precio_venta: number;
-  precio_venta_en_base: number;
+  precio_venta_en_base: number | null;
   descuentos: number;
 }
 
 export interface TotalesPorMonedaInforme {
   moneda: string;
-  precio_costo: number;
-  utilidad: number;
+  precio_costo: number | null;
+  utilidad: number | null;
   precio_venta: number;
   precio_venta_en_base: number | null;
   descuentos: number;
@@ -259,13 +261,23 @@ export interface ResumenMoneda {
   ingresos: number;
   egresos: number;
   disponible: number;
+  saldo_inicial: number;
+  ajustes: number;
+  traspasos_entrada: number;
+  traspasos_salida: number;
+  vendido: number;
+  cobrado: number;
+  gastos_registrados: number;
+  por_cobrar: number;
+  por_pagar: number;
+  utilidad: number | null;
 }
 
 export interface ResumenMes {
   ingresos: number;
   egresos: number;
   disponible: number;
-  por_moneda?: ResumenMoneda[];
+  por_moneda: ResumenMoneda[];
 }
 
 export interface LineaValorConcepto {
@@ -282,6 +294,9 @@ export interface VentasEstadoResultados {
   devoluciones: number;
   descuentos: number;
   total_ventas_netas: number;
+  cantidad_contado: number;
+  cantidad_credito: number;
+  cantidad_tasa_pendiente: number;
 }
 
 export interface ComprasEstadoResultados {
@@ -318,25 +333,16 @@ export interface EstadoResultados {
   compras: ComprasEstadoResultados;
   inventarios_finales: LineaValorConcepto[];
   total_inventarios_finales: number;
-  compras_netas: number;
-  utilidad_bruta: number;
+  compras_netas: number | null;
+  utilidad_bruta: number | null;
   gastos: GastosEstadoResultados;
-  utilidad_periodo: number;
+  utilidad_periodo: number | null;
 }
 
-// Estado de resultados desglosado por moneda (cifras nativas)
-export interface EstadoPorMoneda {
+export interface EstadoPorMoneda extends EstadoResultados {
   moneda: string;
-  ventas: VentasEstadoResultados;
-  inventarios_iniciales: LineaValorConcepto[];
-  total_inventarios_iniciales: number;
-  compras: ComprasEstadoResultados;
-  inventarios_finales: LineaValorConcepto[];
-  total_inventarios_finales: number;
-  compras_netas: number;
-  utilidad_bruta: number;
-  gastos: GastosEstadoResultados;
-  utilidad_periodo: number;
+  costos_pendientes: number;
+  corte_registrado: boolean;
 }
 
 export interface SaldoPorMoneda {
@@ -349,32 +355,65 @@ export interface LineaSaldoCajaInforme {
   nombre: string;
   moneda: string;
   saldo: number;
+  saldo_inicial: number;
+  entradas: number;
+  salidas: number;
+  ajustes: number;
+  traspasos_entrada: number;
+  traspasos_salida: number;
+}
+
+export interface GrupoGastosMensual {
+  moneda: string;
+  nombre: string;
+  destino: 'NEGOCIO' | 'INVENTARIO' | 'PRODUCCION' | 'OTROS';
+  total: number;
+  detalles: { id: number; fecha: string; descripcion: string; tipo: string; monto: number }[];
+}
+
+export interface CuentaPorPagarMensual {
+  id: number;
+  proveedor: string;
+  fecha: string;
+  descripcion: string | null;
+  moneda: string;
+  total: number;
+  pagado: number;
+  saldo: number;
 }
 
 export interface InformeMensualResponse {
   mes: string;
+  desde: string;
+  hasta: string;
+  en_curso: boolean;
   control_interno_ingresos: ControlInternoIngresos;
   resumen: ResumenMes;
   estado_resultados: EstadoResultados;
   pendientes_de_pago: PendientesDePagoInforme;
-  saldos_caja?: LineaSaldoCajaInforme[];
-  estado_resultados_por_moneda?: EstadoPorMoneda[];
+  saldos_caja: LineaSaldoCajaInforme[];
+  estado_resultados_por_moneda: EstadoPorMoneda[];
+  gastos_por_clasificacion: GrupoGastosMensual[];
+  cuentas_por_pagar: CuentaPorPagarMensual[];
+  comparacion: { mes: string; por_moneda: ResumenMoneda[] } | null;
 }
 
 export interface PendientePagoLinea {
   pedido_id: number;
   venta_id: number | null;
+  cliente_id: number;
   fecha: string;
   cliente: string;
   producto: string;
   estado_pedido: string;
   estado_venta: string | null;
   moneda: string;
-  total_en_base: number;
-  pagado_en_base: number;
-  saldo_en_base: number;
+  total_en_base: number | null;
+  pagado_en_base: number | null;
+  saldo_en_base: number | null;
   total_en_moneda?: number | null;
   pagado_en_moneda?: number | null;
+  descontado_en_moneda: number;
   saldo_en_moneda?: number | null;
 }
 

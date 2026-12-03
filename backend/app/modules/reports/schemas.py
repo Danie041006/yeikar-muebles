@@ -12,13 +12,11 @@ from app.modules.prestamos.schemas import CobroPrestamoCreate
 class PnLDetail(BaseModel):
     moneda: str
     ingresos: Decimal
-    gastos: Decimal
-    balance: Decimal
-    # Equivalentes en COP (moneda base): antes el P&L mezclaba USD con COP
-    # brutos y el balance no era comparable entre monedas.
-    ingresos_cop: Decimal = Decimal("0.0")
-    gastos_cop: Decimal = Decimal("0.0")
-    balance_cop: Decimal = Decimal("0.0")
+    gastos: Optional[Decimal]
+    balance: Optional[Decimal]
+    ingresos_cop: Optional[Decimal] = None
+    gastos_cop: Optional[Decimal] = None
+    balance_cop: Optional[Decimal] = None
 
 class PnLResponse(BaseModel):
     mes: str
@@ -388,37 +386,37 @@ class DevolucionVentaResponse(DevolucionVentaBase):
 # Informe Mensual
 # ------------------------------------------------------------
 class LineaIngresoInforme(BaseModel):
+    venta_id: Optional[int] = None
     fecha: date
     cliente: str
     cantidad: Decimal
     producto: str
-    costo_unitario: Decimal
-    precio_costo: Decimal
+    costo_unitario: Optional[Decimal] = None
+    precio_costo: Optional[Decimal] = None
     porcentaje_ganancia: Optional[Decimal]
-    utilidad: Decimal
+    utilidad: Optional[Decimal] = None
     precio_venta: Decimal
     descuento: Decimal
     moneda: str
-    # TRM de referencia moneda → COP. None cuando no hay tasa confiable
-    # (ni la congelada de la venta ni TRM registrada en el catálogo): mostrar
-    # el equivalente en COP fabricado (1 USD = 1 COP) descuadraba el informe.
+    # Tasa confirmada de la operación; nunca una estimación de otra fecha.
     tasa_cambio: Optional[Decimal] = None
     precio_venta_en_base: Optional[Decimal] = None
     es_devolucion: bool
+    costo_pendiente: Optional[str] = None
 
 class TotalesIngresoInforme(BaseModel):
-    precio_costo: Decimal
-    utilidad: Decimal
+    precio_costo: Optional[Decimal]
+    utilidad: Optional[Decimal]
     precio_venta: Decimal
-    precio_venta_en_base: Decimal
+    precio_venta_en_base: Optional[Decimal]
     descuentos: Decimal
 
 class TotalesPorMonedaInforme(BaseModel):
     """TOTALES de la sección 1 separados por moneda: sumar costos/ventas de
     monedas distintas en una sola cifra mezclaba USD con COP."""
     moneda: str
-    precio_costo: Decimal = Decimal("0.0")
-    utilidad: Decimal = Decimal("0.0")
+    precio_costo: Optional[Decimal] = None
+    utilidad: Optional[Decimal] = None
     precio_venta: Decimal = Decimal("0.0")
     # Equivalente COP solo para la fila COP (nativo); en monedas extranjeras
     # queda None si no hay TRM confiable.
@@ -431,11 +429,21 @@ class ControlInternoIngresos(BaseModel):
     totales_por_moneda: List[TotalesPorMonedaInforme] = []
 
 class ResumenMoneda(BaseModel):
-    """Ingresos/egresos/dispodible de UNA moneda, en su moneda nativa."""
+    """Caja, ventas y cartera en sus monedas registradas, sin consolidar divisas."""
     moneda: str
     ingresos: Decimal = Decimal("0.0")
     egresos: Decimal = Decimal("0.0")
     disponible: Decimal = Decimal("0.0")
+    saldo_inicial: Decimal = Decimal("0")
+    ajustes: Decimal = Decimal("0")
+    traspasos_entrada: Decimal = Decimal("0")
+    traspasos_salida: Decimal = Decimal("0")
+    vendido: Decimal = Decimal("0")
+    cobrado: Decimal = Decimal("0")
+    gastos_registrados: Decimal = Decimal("0")
+    por_cobrar: Decimal = Decimal("0")
+    por_pagar: Decimal = Decimal("0")
+    utilidad: Optional[Decimal] = None
 
 class ResumenMes(BaseModel):
     ingresos: Decimal
@@ -461,6 +469,9 @@ class VentasEstadoResultados(BaseModel):
     devoluciones: Decimal
     descuentos: Decimal
     total_ventas_netas: Decimal
+    cantidad_contado: int = 0
+    cantidad_credito: int = 0
+    cantidad_tasa_pendiente: int = 0
 
 class ComprasEstadoResultados(BaseModel):
     contado: Decimal
@@ -493,10 +504,10 @@ class EstadoResultados(BaseModel):
     compras: ComprasEstadoResultados
     inventarios_finales: List[LineaValorConcepto]
     total_inventarios_finales: Decimal
-    compras_netas: Decimal
-    utilidad_bruta: Decimal
+    compras_netas: Optional[Decimal]
+    utilidad_bruta: Optional[Decimal]
     gastos: GastosEstadoResultados
-    utilidad_periodo: Decimal
+    utilidad_periodo: Optional[Decimal]
 
 class EstadoPorMoneda(BaseModel):
     """Estado de resultados desglosado por moneda, todo en cifras nativas
@@ -509,27 +520,31 @@ class EstadoPorMoneda(BaseModel):
     compras: ComprasEstadoResultados
     inventarios_finales: List[LineaValorConcepto] = []
     total_inventarios_finales: Decimal = Decimal("0.0")
-    compras_netas: Decimal = Decimal("0.0")
-    utilidad_bruta: Decimal = Decimal("0.0")
+    compras_netas: Optional[Decimal] = None
+    utilidad_bruta: Optional[Decimal] = None
     gastos: GastosEstadoResultados
-    utilidad_periodo: Decimal = Decimal("0.0")
+    utilidad_periodo: Optional[Decimal] = None
+    costos_pendientes: int = 0
+    corte_registrado: bool = False
 
 class PendientePagoLinea(BaseModel):
     pedido_id: int
     venta_id: Optional[int] = None
+    cliente_id: int
     fecha: date
     cliente: str
     producto: str
     estado_pedido: str
     estado_venta: Optional[str] = None
     moneda: str
-    total_en_base: Decimal
-    pagado_en_base: Decimal
-    saldo_en_base: Decimal
+    total_en_base: Optional[Decimal]
+    pagado_en_base: Optional[Decimal]
+    saldo_en_base: Optional[Decimal]
     # Saldo en la moneda nativa del pedido/venta (sin conversión). Es la
     # cifra confiable; *_en_base es solo referencia COP.
     total_en_moneda: Optional[Decimal] = None
     pagado_en_moneda: Optional[Decimal] = None
+    descontado_en_moneda: Decimal = Decimal("0")
     saldo_en_moneda: Optional[Decimal] = None
 
 class SaldoPorMoneda(BaseModel):
@@ -547,9 +562,50 @@ class LineaSaldoCajaInforme(BaseModel):
     nombre: str
     moneda: str
     saldo: Decimal = Decimal("0.0")
+    saldo_inicial: Decimal = Decimal("0")
+    entradas: Decimal = Decimal("0")
+    salidas: Decimal = Decimal("0")
+    ajustes: Decimal = Decimal("0")
+    traspasos_entrada: Decimal = Decimal("0")
+    traspasos_salida: Decimal = Decimal("0")
+
+
+class DetalleGastoMensual(BaseModel):
+    id: int
+    fecha: date
+    descripcion: str
+    tipo: str
+    monto: Decimal
+
+
+class GrupoGastosMensual(BaseModel):
+    moneda: str
+    nombre: str
+    destino: Literal["NEGOCIO", "INVENTARIO", "PRODUCCION", "OTROS"]
+    total: Decimal
+    detalles: List[DetalleGastoMensual]
+
+
+class CuentaPorPagarMensual(BaseModel):
+    id: int
+    proveedor: str
+    fecha: date
+    descripcion: Optional[str] = None
+    moneda: str
+    total: Decimal
+    pagado: Decimal
+    saldo: Decimal
+
+
+class ComparacionMensual(BaseModel):
+    mes: str
+    por_moneda: List[ResumenMoneda]
 
 class InformeMensualResponse(BaseModel):
     mes: str
+    desde: date
+    hasta: date
+    en_curso: bool
     control_interno_ingresos: ControlInternoIngresos
     resumen: ResumenMes
     estado_resultados: EstadoResultados
@@ -560,6 +616,9 @@ class InformeMensualResponse(BaseModel):
     saldos_caja: List[LineaSaldoCajaInforme] = []
     # Desglose completo del estado de resultados por moneda (nativo).
     estado_resultados_por_moneda: List[EstadoPorMoneda] = []
+    gastos_por_clasificacion: List[GrupoGastosMensual] = []
+    cuentas_por_pagar: List[CuentaPorPagarMensual] = []
+    comparacion: Optional[ComparacionMensual] = None
 
 
 # ------------------------------------------------------------

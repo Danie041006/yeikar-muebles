@@ -12,7 +12,7 @@ from typing import List, Optional
 from app.core.hora_ve import hoy_ve
 
 from sqlalchemy.orm import Session, joinedload
-from sqlalchemy import text
+from sqlalchemy import and_, or_, text
 
 from app.modules.nomina import model, schemas
 from app.modules.empleados.model import Empleado
@@ -418,12 +418,25 @@ def listar_nominas(db: Session, skip: int = 0, limit: int = 100) -> List[model.N
     )
 
 
+def bloquear_creacion_nomina(db: Session) -> None:
+    """Serializa el alta normal con la importación de períodos históricos."""
+    db.execute(text("SELECT pg_advisory_xact_lock(hashtextextended('yeikar.nomina.periodos', 0))"))
+
+
+def nominas_vigentes_en_rango(db: Session, desde: date, hasta: date):
+    """Consulta los borradores y pagos que se solapan con el período."""
+    return db.query(model.Nomina.id).filter(
+        model.Nomina.periodo_desde <= hasta,
+        model.Nomina.periodo_hasta >= desde,
+        model.Nomina.estado.in_(["BORRADOR", "PAGADA", "HISTORICA"]),
+    )
+
+
 def _validar_semana_disponible(db: Session, desde: date, hasta: date) -> None:
-    """Rechaza crear una nómina para una semana que ya tiene una activa (BORRADOR o PAGADA)."""
-    existente = db.query(model.Nomina).filter(
-        model.Nomina.periodo_desde == desde,
-        model.Nomina.periodo_hasta == hasta,
-        model.Nomina.estado.in_(["BORRADOR", "PAGADA"]),
+    """Conserva el control por fechas exactas y protege rangos históricos."""
+    exacta = and_(model.Nomina.periodo_desde == desde, model.Nomina.periodo_hasta == hasta)
+    existente = nominas_vigentes_en_rango(db, desde, hasta).filter(
+        or_(exacta, model.Nomina.estado == "HISTORICA"),
     ).first()
     if existente:
         raise ValueError(f"Ya existe una nómina para esa semana ({desde} → {hasta}).")
@@ -598,6 +611,7 @@ def resumen_semanal(db: Session, desde: date, hasta: date) -> dict:
 
 
 def crear_nomina(db: Session, esquema: schemas.NominaCreate, usuario: Optional[Usuario] = None) -> model.Nomina:
+    bloquear_creacion_nomina(db)
     _validar_semana_disponible(db, esquema.periodo_desde, esquema.periodo_hasta)
     draft = generar_nomina(db, esquema.periodo_desde, esquema.periodo_hasta)
     nomina = model.Nomina(

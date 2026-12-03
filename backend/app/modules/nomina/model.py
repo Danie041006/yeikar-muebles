@@ -1,4 +1,4 @@
-from sqlalchemy import Column, Date, String, Text, BigInteger, Numeric, Boolean, DateTime, ForeignKey, Index
+from sqlalchemy import Column, Date, String, Text, BigInteger, Numeric, Boolean, DateTime, ForeignKey, Index, JSON
 from sqlalchemy.orm import relationship
 from sqlalchemy.sql import func
 from app.db.base import Base
@@ -12,9 +12,18 @@ class Nomina(Base):
     id = Column(BigInteger, primary_key=True, index=True)
     periodo_desde = Column(Date, nullable=False)
     periodo_hasta = Column(Date, nullable=False)
-    estado = Column(String(20), nullable=False, default="BORRADOR")  # BORRADOR | PAGADA | ANULADA
+    estado = Column(String(20), nullable=False, default="BORRADOR")  # BORRADOR | PAGADA | ANULADA | HISTORICA
     descripcion = Column(String(200), nullable=True)
     total_nomina = Column(Numeric(15, 2), nullable=False, default=0)
+    # Una sola planilla histórica por salida. La captura conserva la referencia
+    # original aunque después se corrija o elimine el movimiento en el Libro.
+    movimiento_caja_historico_id = Column(
+        BigInteger,
+        ForeignKey("movimiento_caja.id", name="fk_nomina_caja_historica", ondelete="SET NULL"),
+        unique=True,
+        nullable=True,
+    )
+    historico = Column(JSON(none_as_null=True), nullable=True)
     creado_por_id = Column(BigInteger, ForeignKey("usuario.id", ondelete="SET NULL"), nullable=True)
     created_at = Column(DateTime, server_default=func.now())
     updated_at = Column(DateTime, onupdate=func.now())

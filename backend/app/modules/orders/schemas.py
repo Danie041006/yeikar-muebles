@@ -44,6 +44,7 @@ class DetallePedidoBase(BaseModel):
     unidad_captura: Optional[str] = Field(None, pattern=r"^(M|CM)$")
     cantidad_base: Optional[float] = Field(None, gt=0)
     costo_unitario: Optional[float] = Field(None, ge=0)
+    costo_moneda_id: Optional[int] = Field(None, gt=0)
     porcentaje_ganancia: Optional[float] = None
     alto: Optional[float] = Field(None, ge=0)
     ancho: Optional[float] = Field(None, ge=0)

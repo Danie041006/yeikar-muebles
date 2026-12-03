@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import {
   cuentasService, type LibroCajaVista, type LibroCajaVistaFila,
   type ResumenCuenta,
@@ -50,16 +51,18 @@ function FilaDetalle({ label, children }: { label: string; children: ReactNode }
 interface Props {
   cuentas: ResumenCuenta[];
   /** Avisa al padre la cuenta y el rango que se están viendo (para el reporte). */
-  onFiltroChange?: (filtro: { cuentaId: number; desde: string; hasta: string }) => void;
+  onFiltroChange?: (filtro: { cuentaId: number; desde: string; hasta: string; moneda?: string }) => void;
 }
 
 export default function LibroCajaView({ cuentas, onFiltroChange }: Props) {
+  const [consulta] = useSearchParams();
   const cuentaCop = cuentas.find((c) => c.metodo_caja.codigo === 'EFECTIVO_COP')
     || cuentas.find((c) => c.metodo_caja.moneda_codigo === 'COP');
 
-  const [cuentaId, setCuentaId] = useState<number>(cuentaCop?.metodo_caja.id || 0);
-  const [desde, setDesde] = useState(primerDiaMes());
-  const [hasta, setHasta] = useState(ultimoDiaMes());
+  const [cuentaId, setCuentaId] = useState(() => Number(consulta.get('cuenta')) || cuentaCop?.metodo_caja.id || 0);
+  const [desde, setDesde] = useState(() => consulta.get('desde') || primerDiaMes());
+  const [hasta, setHasta] = useState(() => consulta.get('hasta') || ultimoDiaMes());
+  const [monedaFiltro, setMonedaFiltro] = useState(() => consulta.get('moneda') || undefined);
   const [data, setData] = useState<LibroCajaVista | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -96,8 +99,8 @@ export default function LibroCajaView({ cuentas, onFiltroChange }: Props) {
 
   // Mantiene al padre al tanto de cuenta y rango (el reporte abre con esto).
   useEffect(() => {
-    if (cuentaId) onFiltroChange?.({ cuentaId, desde, hasta });
-  }, [cuentaId, desde, hasta, onFiltroChange]);
+    if (cuentaId) onFiltroChange?.({ cuentaId, desde, hasta, moneda: monedaFiltro });
+  }, [cuentaId, desde, hasta, monedaFiltro, onFiltroChange]);
 
   const cargar = useCallback(async () => {
     if (!cuentaId) return;
@@ -108,6 +111,7 @@ export default function LibroCajaView({ cuentas, onFiltroChange }: Props) {
         metodo_caja_id: cuentaId,
         fecha_desde: desde || undefined,
         fecha_hasta: hasta || undefined,
+        moneda: monedaFiltro,
       });
       setData(res);
     } catch (e: any) {
@@ -116,7 +120,7 @@ export default function LibroCajaView({ cuentas, onFiltroChange }: Props) {
     } finally {
       setLoading(false);
     }
-  }, [cuentaId, desde, hasta]);
+  }, [cuentaId, desde, hasta, monedaFiltro]);
 
   useEffect(() => {
     setPagina(1);
@@ -385,7 +389,7 @@ export default function LibroCajaView({ cuentas, onFiltroChange }: Props) {
           </label>
           <SearchSelect
             value={cuentaId}
-            onChange={(v) => setCuentaId(Number(v))}
+            onChange={(v) => { setCuentaId(Number(v)); setMonedaFiltro(undefined); }}
             options={cuentas.map((c) => ({
               value: c.metodo_caja.id,
               label: `${c.metodo_caja.nombre} · ${c.metodo_caja.moneda_codigo || '?'}`,

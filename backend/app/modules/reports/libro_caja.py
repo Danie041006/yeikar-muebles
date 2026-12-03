@@ -572,19 +572,16 @@ def _aviso_sin_tasa(db: Session, moneda: Optional[Moneda]) -> Optional[str]:
 
 
 def _saldo_cuenta_hasta(
-    db: Session, metodo_caja_id: int, hasta: date
+    db: Session, metodo_caja_id: int, hasta: date, moneda_id: Optional[int] = None,
 ) -> Decimal:
     """Saldo de la cuenta hasta una fecha (SALIDA resta; el resto suma)."""
-    movimientos = (
-        db.query(MovimientoCaja)
-        .filter(
-            MovimientoCaja.metodo_caja_id == metodo_caja_id,
-            MovimientoCaja.fecha <= hasta,
-        )
-        .all()
+    consulta = db.query(MovimientoCaja).filter(
+        MovimientoCaja.metodo_caja_id == metodo_caja_id, MovimientoCaja.fecha <= hasta,
     )
+    if moneda_id is not None:
+        consulta = consulta.filter(MovimientoCaja.moneda_id == moneda_id)
     total = _CERO
-    for mov in movimientos:
+    for mov in consulta:
         monto = Decimal(str(mov.monto or 0))
         total += -monto if mov.tipo == "SALIDA" else monto
     return total
@@ -1071,15 +1068,22 @@ def obtener_libro_caja(
     metodo_caja_id: int,
     fecha_desde: Optional[date] = None,
     fecha_hasta: Optional[date] = None,
+    *,
+    moneda_codigo: Optional[str] = None,
 ) -> dict:
     """Devuelve el libro de una cuenta con saldo corrido, como la hoja."""
     cuenta = _cuenta(db, metodo_caja_id)
+    consulta = db.query(MovimientoCaja).filter(MovimientoCaja.metodo_caja_id == cuenta.id)
+    moneda = None
+    if moneda_codigo:
+        moneda = db.query(Moneda).filter(Moneda.codigo == moneda_codigo).first()
+        if moneda is None:
+            raise ValueError("La moneda del libro no existe.")
+        consulta = consulta.filter(MovimientoCaja.moneda_id == moneda.id)
 
     # Rango por defecto: el mes del último movimiento (o el mes actual).
     ultima = (
-        db.query(func.max(MovimientoCaja.fecha))
-        .filter(MovimientoCaja.metodo_caja_id == cuenta.id)
-        .scalar()
+        consulta.with_entities(func.max(MovimientoCaja.fecha)).scalar()
     )
     base = fecha_hasta or ultima or hoy_ve()
     if fecha_hasta is None:
@@ -1092,10 +1096,10 @@ def obtener_libro_caja(
         fecha_desde, fecha_hasta = fecha_hasta, fecha_desde
 
     saldo_inicial = _saldo_cuenta_hasta(
-        db, cuenta.id, fecha_desde - timedelta(days=1)
+        db, cuenta.id, fecha_desde - timedelta(days=1), moneda.id if moneda else None,
     )
     movimientos = (
-        db.query(MovimientoCaja)
+        consulta
         .options(
             joinedload(MovimientoCaja.usuario),
             # Para los cobros creados desde Ventas, la hora fiable es la del
@@ -1103,7 +1107,6 @@ def obtener_libro_caja(
             joinedload(MovimientoCaja.pago),
         )
         .filter(
-            MovimientoCaja.metodo_caja_id == cuenta.id,
             MovimientoCaja.fecha >= fecha_desde,
             MovimientoCaja.fecha <= fecha_hasta,
         )
@@ -1217,7 +1220,7 @@ def obtener_libro_caja(
     return {
         "cuenta_id": cuenta.id,
         "cuenta_nombre": cuenta.nombre,
-        "moneda_codigo": cuenta.moneda.codigo if cuenta.moneda else "COP",
+        "moneda_codigo": moneda.codigo if moneda else (cuenta.moneda.codigo if cuenta.moneda else "COP"),
         "fecha_desde": fecha_desde,
         "fecha_hasta": fecha_hasta,
         "saldo_inicial": saldo_inicial,
@@ -1227,4 +1230,3 @@ def obtener_libro_caja(
         "filas": filas,
         "clasificaciones": clasificaciones,
     }
-

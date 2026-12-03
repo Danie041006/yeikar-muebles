@@ -404,6 +404,7 @@ export const cuentasService = {
     metodo_caja_id: number;
     fecha_desde?: string;
     fecha_hasta?: string;
+    moneda?: string;
   }): Promise<LibroCajaVista> => {
     const res = await api.get<LibroCajaVista>('/cuenta/libro', { params });
     return res.data;
