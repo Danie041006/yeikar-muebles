@@ -100,6 +100,9 @@ class DetallePedidoResponse(DetallePedidoBase):
     producto: Optional[ProductoResponse] = None
     material: Optional[MaterialResponse] = None
     piezas: List[DetallePedidoPiezaResponse] = []
+    # Tolerante a valores legacy al serializar (p. ej. MATERIAL); el Create
+    # mantiene el patrón estricto heredado de DetallePedidoBase.
+    tipo_item: str
 
     class Config:
         from_attributes = True
@@ -114,6 +117,8 @@ class DetallePedidoListaResponse(DetallePedidoBase):
     producto: Optional[ProductoResponse] = None
     material: Optional[MaterialResponse] = None
     piezas: List[DetallePedidoPiezaListaResponse] = []
+    # Tolerante a valores legacy al serializar (ver DetallePedidoResponse).
+    tipo_item: str
 
     class Config:
         from_attributes = True
