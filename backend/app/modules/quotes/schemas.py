@@ -195,6 +195,10 @@ class DetalleCotizacionResponse(DetalleCotizacionBase):
     cotizacion_id: int
     material: Optional[MaterialResponse] = None
     piezas: List[DetalleCotizacionPiezaResponse] = []
+    # Los datos históricos pueden traer valores ya retirados (p. ej. MATERIAL):
+    # el Response debe poder serializarlos. La validación estricta vive en el
+    # Create (patrón heredado de DetalleCotizacionBase).
+    tipo_item: str
 
     class Config:
         from_attributes = True
@@ -206,6 +210,8 @@ class DetalleCotizacionListaResponse(DetalleCotizacionBase):
     cotizacion_id: int
     material: Optional[MaterialResponse] = None
     piezas: List[DetalleCotizacionPiezaListaResponse] = []
+    # Tolerante a valores legacy SOLO al serializar (ver DetalleCotizacionResponse).
+    tipo_item: str
 
     class Config:
         from_attributes = True
