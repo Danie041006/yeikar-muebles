@@ -33,6 +33,60 @@ export interface CategoriaInventario {
   nombre: string;
   tipo: 'MATERIAL' | 'PRODUCTO';
   orden: number;
+  parent_id?: number | null;
+}
+
+export interface CierreInventarioItem {
+  producto_id: number;
+  nombre: string;
+  codigo?: string | null;
+  categoria: string;
+  subcategoria?: string | null;
+  cantidad: number;
+  costo_unitario?: number | null;
+  valor_costo?: number | null;
+  precio_venta?: number | null;
+  valor_venta?: number | null;
+  sin_costo: boolean;
+  costo_origen?: 'COMPRA' | 'CATALOGO' | null;
+}
+
+export interface CierreInventarioSubgrupo {
+  nombre: string;
+  items: CierreInventarioItem[];
+  unidades: number;
+  total_costo: number;
+  total_venta: number;
+  productos_sin_costo: number;
+}
+
+export interface CierreInventarioGrupo {
+  nombre: string;
+  subgrupos: CierreInventarioSubgrupo[];
+  unidades: number;
+  total_costo: number;
+  total_venta: number;
+  productos_sin_costo: number;
+}
+
+export interface CierreInventarioMoneda {
+  moneda: string;
+  unidades: number;
+  total_costo: number;
+  total_venta: number;
+  productos_sin_costo: number;
+  grupos: CierreInventarioGrupo[];
+}
+
+export interface CierreInventarioResponse {
+  mes: string;
+  desde: string;
+  hasta: string;
+  en_curso: boolean;
+  diferencias_kardex: number;
+  productos_con_diferencia: string[];
+  kardex_desde?: string | null;
+  por_moneda: CierreInventarioMoneda[];
 }
 
 export interface AlertaStock {
@@ -410,8 +464,14 @@ export const inventarioService = {
     return response.data;
   },
 
-  crearCategoria: async (nombre: string, tipo: 'MATERIAL' | 'PRODUCTO', orden = 0): Promise<CategoriaInventario> => {
-    const response = await api.post<CategoriaInventario>('/inventario/categorias', { nombre, tipo, orden });
+  crearCategoria: async (nombre: string, tipo: 'MATERIAL' | 'PRODUCTO', orden = 0, parentId?: number): Promise<CategoriaInventario> => {
+    const response = await api.post<CategoriaInventario>('/inventario/categorias', { nombre, tipo, orden, parent_id: parentId });
+    return response.data;
+  },
+
+  // ---- Cierre de inventario (reventa y plásticos) ----
+  getCierreInventario: async (mes: string): Promise<CierreInventarioResponse> => {
+    const response = await api.get<CierreInventarioResponse>('/inventario/cierre', { params: { mes } });
     return response.data;
   },
 

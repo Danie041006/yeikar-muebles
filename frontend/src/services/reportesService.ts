@@ -1,4 +1,5 @@
 import api from './api';
+import type { CierreInventarioResponse } from './inventarioService';
 
 export interface PnLDetail {
   moneda: string;
@@ -393,6 +394,7 @@ export interface InformeMensualResponse {
   pendientes_de_pago: PendientesDePagoInforme;
   saldos_caja: LineaSaldoCajaInforme[];
   estado_resultados_por_moneda: EstadoPorMoneda[];
+  cierre_inventario?: CierreInventarioResponse | null;
   gastos_por_clasificacion: GrupoGastosMensual[];
   cuentas_por_pagar: CuentaPorPagarMensual[];
   comparacion: { mes: string; por_moneda: ResumenMoneda[] } | null;

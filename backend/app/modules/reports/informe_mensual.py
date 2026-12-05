@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session, joinedload, selectinload
 from app.core.hora_ve import hoy_ve
 from app.core.tasas_manuales import tasa_cop_documento, tasas_del_documento
 from app.modules.catalogos.model import Moneda
+from app.modules.inventory.cierre import construir_cierre_inventario
 from app.modules.inventory.model import MovimientoProductoInventario
 from app.modules.orders.model import DetallePedido, Pedido
 from app.modules.production.model import CostoProduccion, OrdenProduccion
@@ -394,6 +395,9 @@ def obtener_informe_mensual(db: Session, mes: str) -> schemas.InformeMensualResp
     valores = db.query(ValorConceptoMensual).join(ConceptoReporte).options(
         joinedload(ValorConceptoMensual.concepto),
     ).filter(ValorConceptoMensual.mes == mes, ConceptoReporte.seccion == "INVENTARIO").all()
+    cierre_inventario = construir_cierre_inventario(
+        db, mes=mes, desde=desde, hasta=hasta, en_curso=en_curso,
+    )
 
     def fila(codigo: str) -> schemas.ResumenMoneda:
         return resumen.setdefault(codigo, schemas.ResumenMoneda(moneda=codigo))
@@ -475,6 +479,7 @@ def obtener_informe_mensual(db: Session, mes: str) -> schemas.InformeMensualResp
         ),
         estado_resultados=schemas.EstadoResultados(**estados[0].model_dump()),
         estado_resultados_por_moneda=estados, saldos_caja=saldos, gastos_por_clasificacion=gastos,
+        cierre_inventario=cierre_inventario,
         pendientes_de_pago=schemas.PendientesDePagoInforme(
             lineas=por_cobrar, total_pendiente=cop.por_cobrar,
             total_pendiente_por_moneda=[

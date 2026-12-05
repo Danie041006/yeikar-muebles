@@ -15,6 +15,7 @@ import AdjuntoImagen from '../components/AdjuntoImagen';
 import PagosMixtosEditor, { equivalenteTotal, pagosCompletos, toleranciaPagos, type PagoMixtoRow } from '../components/Inventario/PagosMixtosEditor';
 import CompraMultipleModal from '../components/Inventario/CompraMultipleModal';
 import EntradasRegistradas from '../components/Inventario/EntradasRegistradas';
+import CierreInventarioTab from '../components/Inventario/CierreInventarioTab';
 import { resolverParMonedas, convertirMonedaHumana, extractErrorMessage, fmtNumero } from '../utils/format';
 import { hoyVE } from '../utils/fechas';
 
@@ -57,7 +58,7 @@ interface Material {
   fotos?: { id?: number; mime?: string; url?: string }[];
 }
 
-type Tab = 'insumos' | 'productos' | 'plasticos' | 'exhibicion' | 'crudo';
+type Tab = 'insumos' | 'productos' | 'plasticos' | 'exhibicion' | 'crudo' | 'cierre';
 
 const TIPOS_MOVIMIENTO = ['ENTRADA', 'SALIDA', 'AJUSTE', 'DAÑO', 'DEVOLUCION'];
 
@@ -87,6 +88,19 @@ const esNombreExhibicion = (nombre?: string | null) =>
  *  Las categorías se subdividen por línea (PLÁSTICOS HOGAR / PLÁSTICOS DURARESINA). */
 const esNombrePlasticos = (nombre?: string | null) =>
   !!nombre && quitarAcentos(nombre).toUpperCase().startsWith('PLASTICOS');
+
+/** Una categoría es hoja si ninguna otra la tiene como padre. Los productos se
+ *  asignan a la hoja; la raíz solo agrupa (ELECTRODOMÉSTICOS → NEVERAS). */
+const esCategoriaHoja = (categoria: CategoriaInventario, categorias: CategoriaInventario[]) =>
+  !categorias.some((otra) => otra.parent_id === categoria.id);
+
+/** "ELECTRODOMÉSTICOS · NEVERAS" para que el selector no confunda la jerarquía. */
+const etiquetaCategoria = (categoria: CategoriaInventario, categorias: CategoriaInventario[]) => {
+  const padre = categoria.parent_id
+    ? categorias.find((otra) => otra.id === categoria.parent_id)
+    : undefined;
+  return padre ? `${padre.nombre} · ${categoria.nombre}` : categoria.nombre;
+};
 
 const MONEDA_BASE_ID = 1; // COP
 
@@ -408,6 +422,7 @@ export default function Inventario() {
     nombre: '',
     codigo: '',
     linea: '',                 // Línea de plástico: categoria_inventario HOGAR / DURARESINA
+    categoria_id: '',           // Categoría de reventa (COLCHONES / ELECTRODOMÉSTICOS → ...)
     costo_base: '',             // Precio lista del proveedor (opcional)
     precio_venta: '',           // Precio de venta al público (opcional)
     descuento_porcentaje: '',   // % Descuento por pronto pago / al mayor (opcional)
@@ -731,6 +746,13 @@ export default function Inventario() {
       : (costoBruto > 0 ? costoBruto : undefined);
     const precioVenta = parseFloat(newProducto.precio_venta || '0') || 0;
     const cantInicial = parseFloat(newProducto.cantidad_inicial || '0') || 0;
+    // Si se clasifica como colchón, se marca para habilitar la pregunta del
+    // plástico de regalo en Cotizaciones (mismo criterio del catálogo).
+    const categoriaElegida = esPlastico
+      ? undefined
+      : categoriasProducto.find((c) => String(c.id) === newProducto.categoria_id);
+    const esColchonNuevo = !!categoriaElegida
+      && quitarAcentos(categoriaElegida.nombre).toUpperCase().includes('COLCHON');
     // "Fiar": entrada inicial sin cuenta de pago → cuenta por pagar con el
     // proveedor. Solo aplica si hay costo: sin costo no hay deuda que registrar.
     const fiando = cantInicial > 0 && !pagoModal.cuentaId && costoNeto !== undefined && costoNeto > 0;
@@ -755,12 +777,15 @@ export default function Inventario() {
         largo_base: undefined,
         stock_minimo: newProducto.stock_minimo ? parseFloat(newProducto.stock_minimo) : 8.0,
         es_reventa: true,
+        es_colchon: esColchonNuevo,
         // Precios de referencia en la moneda elegida (USD por defecto)
         moneda_id: parseInt(newProducto.moneda_id || '1') || 1,
         precio_costo_base: costoNeto,
         precio_venta_base: precioVenta > 0 ? precioVenta : undefined,
         // El rubro PLÁSTICOS se separa por categoría de inventario (pestaña propia)
-        categoria_inventario_id: esPlastico ? categoriaRubro!.id : undefined,
+        categoria_inventario_id: esPlastico
+          ? categoriaRubro!.id
+          : (newProducto.categoria_id ? parseInt(newProducto.categoria_id) : undefined),
       });
       // Foto de referencia (opcional): se sube y el servidor la optimiza
       if (fotoProducto && creado.id) {
@@ -774,6 +799,7 @@ export default function Inventario() {
         nombre: '',
         codigo: '',
         linea: '',
+        categoria_id: '',
         costo_base: '',
         precio_venta: '',
         descuento_porcentaje: '',
@@ -1921,6 +1947,19 @@ export default function Inventario() {
     () => new Set(categoriasProducto.filter(c => esNombrePlasticos(c.nombre)).map(c => c.id)),
     [categoriasProducto],
   );
+  // Categorías hoja: los productos se asignan a la hoja y la raíz solo agrupa.
+  const categoriasProductoHoja = useMemo(
+    () => categoriasProducto.filter((c) => esCategoriaHoja(c, categoriasProducto)),
+    [categoriasProducto],
+  );
+  const categoriasReventaHoja = useMemo(
+    () => categoriasProductoHoja.filter((c) => !esNombrePlasticos(c.nombre)),
+    [categoriasProductoHoja],
+  );
+  const categoriasPlasticosHoja = useMemo(
+    () => categoriasProductoHoja.filter((c) => esNombrePlasticos(c.nombre)),
+    [categoriasProductoHoja],
+  );
   const esProductoPlastico = useCallback(
     (p: Product) =>
       categoriasPlasticosIds.size > 0 && p.categoria_inventario_id != null && categoriasPlasticosIds.has(p.categoria_inventario_id),
@@ -2511,6 +2550,7 @@ export default function Inventario() {
           ['plasticos', 'Plásticos'],
           ['exhibicion', 'Productos terminados'],
           ['crudo', 'Productos en Crudo'],
+          ['cierre', 'Cierre de inventario'],
         ] as [Tab, string][]).map(([key, label]) => (
           <button
             key={key}
@@ -2538,6 +2578,10 @@ export default function Inventario() {
         ))}
       </div>
 
+      {tab === 'cierre' ? (
+        <CierreInventarioTab />
+      ) : (
+        <>
       {/* KPI Cards */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
         <div className="bg-white border border-yeikar-secondary-light/10 rounded-2xl p-5 shadow-sm relative overflow-hidden">
@@ -2667,7 +2711,7 @@ export default function Inventario() {
                 ))}
               </div>
             )}
-            {tab === 'productos' && categoriasProducto.some((c) => !esNombrePlasticos(c.nombre)) && (
+            {tab === 'productos' && categoriasReventaHoja.length > 0 && (
               <div className="flex flex-wrap gap-1.5">
                 <button
                   onClick={() => setFiltroCatProducto(null)}
@@ -2679,7 +2723,7 @@ export default function Inventario() {
                 >
                   Todos
                 </button>
-                {categoriasProducto.filter((c) => !esNombrePlasticos(c.nombre)).map((c) => (
+                {categoriasReventaHoja.map((c) => (
                   <button
                     key={c.id}
                     onClick={() => setFiltroCatProducto(filtroCatProducto === c.id ? null : c.id)}
@@ -2689,12 +2733,12 @@ export default function Inventario() {
                         : 'bg-white text-yeikar-neutral/60 border-yeikar-secondary-light/15 hover:border-yeikar-secondary/30'
                     }`}
                   >
-                    {c.nombre}
+                    {etiquetaCategoria(c, categoriasProducto)}
                   </button>
                 ))}
               </div>
             )}
-            {tab === 'plasticos' && categoriasProducto.some((c) => esNombrePlasticos(c.nombre)) && (
+            {tab === 'plasticos' && categoriasPlasticosHoja.length > 0 && (
               <div className="flex flex-wrap gap-1.5">
                 <button
                   onClick={() => setFiltroCatProducto(null)}
@@ -2706,7 +2750,7 @@ export default function Inventario() {
                 >
                   Todas las líneas
                 </button>
-                {categoriasProducto.filter((c) => esNombrePlasticos(c.nombre)).map((c) => (
+                {categoriasPlasticosHoja.map((c) => (
                   <button
                     key={c.id}
                     onClick={() => setFiltroCatProducto(filtroCatProducto === c.id ? null : c.id)}
@@ -4216,7 +4260,7 @@ export default function Inventario() {
                       <SearchSelect
                         value={editProducto.categoria_inventario_id}
                         onChange={(v) => setEditProducto((p) => ({ ...p, categoria_inventario_id: String(v) }))}
-                        options={[{ value: '', label: 'Sin categoría' }, ...categoriasProducto.map((c) => ({ value: c.id, label: c.nombre }))]}
+                        options={[{ value: '', label: 'Sin categoría' }, ...categoriasProducto.map((c) => ({ value: c.id, label: etiquetaCategoria(c, categoriasProducto) }))]}
                         placeholder="Sin categoría..."
                       />
                     </div>
@@ -4585,6 +4629,8 @@ export default function Inventario() {
           );
         })()}
       </div>
+        </>
+      )}
 
       {/* Modal para Crear Material/Insumo */}
       {showMaterialModal && (
@@ -4716,8 +4762,25 @@ export default function Inventario() {
                     className="w-full bg-yeikar-tertiary/20 border border-yeikar-secondary-light/10 rounded-xl px-4 py-2.5 text-sm text-yeikar-neutral focus:outline-none focus:border-yeikar-primary"
                   >
                     <option value="">Selecciona línea...</option>
-                    {categoriasProducto.filter((c) => esNombrePlasticos(c.nombre)).map((c) => (
+                    {categoriasPlasticosHoja.map((c) => (
                       <option key={c.id} value={c.id}>{c.nombre.replace(/^PLÁSTICOS\s*/i, '')}</option>
+                    ))}
+                  </select>
+                </div>
+              )}
+              {tab !== 'plasticos' && (
+                <div>
+                  <label className="block text-xs font-bold text-yeikar-secondary mb-1">
+                    Categoría <span className="text-yeikar-neutral/40 font-normal">(para el desglose del cierre)</span>
+                  </label>
+                  <select
+                    value={newProducto.categoria_id}
+                    onChange={(e) => setNewProducto(prev => ({ ...prev, categoria_id: e.target.value }))}
+                    className="w-full bg-yeikar-tertiary/20 border border-yeikar-secondary-light/10 rounded-xl px-4 py-2.5 text-sm text-yeikar-neutral focus:outline-none focus:border-yeikar-primary"
+                  >
+                    <option value="">Sin categoría (saldrá aparte en el cierre)</option>
+                    {categoriasReventaHoja.map((c) => (
+                      <option key={c.id} value={c.id}>{etiquetaCategoria(c, categoriasProducto)}</option>
                     ))}
                   </select>
                 </div>

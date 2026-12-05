@@ -31,10 +31,21 @@ class CategoriaInventario(Base):
     id = Column(BigInteger, primary_key=True, index=True)
     nombre = Column(String(100), nullable=False)
     tipo = Column(String(20), nullable=False, default="MATERIAL")  # MATERIAL | PRODUCTO
+    # Jerarquía para el desglose del inventario: ELECTRODOMÉSTICOS → NEVERAS...
+    # NULL = categoría raíz. Los productos se asignan a la hoja; el cierre
+    # agrupa por raíz y muestra la subcategoría.
+    parent_id = Column(
+        BigInteger,
+        ForeignKey("categoria_inventario.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
     orden = Column(Integer, nullable=False, default=0)
     activo = Column(Boolean, default=True)
     created_at = Column(DateTime, server_default=func.now())
     updated_at = Column(DateTime, onupdate=func.now())
+
+    parent = relationship("CategoriaInventario", remote_side=[id], backref="children")
 
 
 class TipoGasto(Base):

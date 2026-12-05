@@ -50,6 +50,7 @@ class UnidadMedidaResponse(UnidadMedidaBase):
 class CategoriaInventarioBase(BaseModel):
     nombre: str
     tipo: str = "MATERIAL"  # MATERIAL | PRODUCTO
+    parent_id: Optional[int] = None
     orden: Optional[int] = 0
 
 class CategoriaInventarioCreate(CategoriaInventarioBase):
@@ -58,6 +59,7 @@ class CategoriaInventarioCreate(CategoriaInventarioBase):
 class CategoriaInventarioUpdate(BaseModel):
     nombre: Optional[str] = None
     tipo: Optional[str] = None
+    parent_id: Optional[int] = None
     orden: Optional[int] = None
 
 class CategoriaInventarioResponse(CategoriaInventarioBase):

@@ -165,6 +165,7 @@ ORDEN_LIMPIEZA = [
     "producto_inventario",
     "precio_produccion",
     "producto",
+    "categoria_inventario",
     "material",
     "compra_inventario_multiple",
     "cuenta_por_pagar",

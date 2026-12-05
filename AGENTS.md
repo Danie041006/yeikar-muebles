@@ -148,6 +148,14 @@ Axios interceptor (`src/services/api.ts`) auto-attaches JWT, handles 401 → ref
 - **Migraciones**: `a8b9c0d1e2f3` (depende del head `x2y3z4a5b6c7`) y `b9c0d1e2f3a4`. Ambas aditivas.
 - Tests: `pytest test/test_compra_inventario_multiple.py test/test_entrada_correccion.py -v` y `npx playwright test e2e/entradas-inventario.spec.ts`.
 
+### Cierre de inventario de reventa y plásticos (reporte financiero)
+
+- **Jerarquía de categorías** (`categoria_inventario.parent_id`, migración `e58d2c9a7b10`): `COLCHONES`, `ELECTRODOMÉSTICOS` (TELEVISORES, LAVADORAS, NEVERAS, CONGELADORES, COCINAS, VENTILADORES, OTROS ELECTRODOMÉSTICOS) y `PLÁSTICOS` (HOGAR, DURARESINA). Los productos se asignan a la hoja; el cierre agrupa por raíz y muestra la subcategoría. La migración clasifica los productos existentes por nombre; lo dudoso queda **SIN CATEGORÍA** a propósito.
+- **Cálculo** (`app/modules/inventory/cierre.py`): reconstruye el stock al corte desde `movimiento_producto_inventario` (ENTRADA/DEVOLUCIÓN suman, SALIDA/DAÑO restan, AJUSTE fija). Incluye TODO el último día del mes (hora VE); si el mes está en curso usa el **stock real** de `producto_inventario` (y avisa `diferencias_kardex` cuando el replay no cuadra). Valoriza a **costo** (último costo de compra ≤ corte; si no hay, `precio_costo_base`; si tampoco, `sin_costo`) y a **precio de venta** de catálogo. Nunca mezcla monedas: bloques USD/COP nativos.
+- **API**: `GET /api/v1/inventario/cierre?mes=YYYY-MM` (módulo `inventario`) y el campo `cierre_inventario` dentro de `GET /api/v1/reports/informe-mensual`. Es **informativo**: no altera el "Corte de inventario" manual que alimenta la utilidad bruta.
+- **UI**: pestaña **Inventario → Cierre de inventario** (selector de mes) y sección en **Reportes → Informe Mensual**, incluida en el PDF. El componente compartido es `components/Inventario/CierreInventarioDetalle.tsx`.
+- Tests: `pytest test/test_cierre_inventario.py -v`.
+
 ### Muebles a la medida y piezas del juego (checklist)
 
 - **Renglón a medida**: `DetalleCotizacion`/`DetallePedido` aceptan `tipo_item=FABRICADO` con `producto_id NULL` si hay `descripcion_especifica` (juegos, diseños nuevos). En Cotizaciones, el selector de productos muestra la fila contextual «Usar “…” como mueble a la medida» al escribir; el precio se digita a mano. Es la vía para teclear notas de papel completas.

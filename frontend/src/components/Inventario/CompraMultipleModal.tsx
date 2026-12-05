@@ -98,7 +98,7 @@ interface Props {
   ubicaciones: { id: number; nombre: string }[];
   cuentas: CuentaPago[];
   categoriasMaterial: { id: number; nombre: string }[];
-  categoriasProducto: { id: number; nombre: string }[];
+  categoriasProducto: { id: number; nombre: string; parent_id?: number | null }[];
   tiposProducto: TipoProducto[];
   entrada?: EntradaInventarioDetalle;
 }
@@ -373,6 +373,15 @@ export default function CompraMultipleModal({
   open, userId, onClose, onCreated, unidades, monedas, ubicaciones, cuentas,
   categoriasMaterial, categoriasProducto, tiposProducto, entrada,
 }: Props) {
+  const categoriasProductoHoja = categoriasProducto.filter(
+    (categoria) => !categoriasProducto.some((hija) => hija.parent_id === categoria.id),
+  );
+  const etiquetaCategoriaProducto = (categoria: { id: number; nombre: string; parent_id?: number | null }) => {
+    const padre = categoria.parent_id
+      ? categoriasProducto.find((otra) => otra.id === categoria.parent_id)
+      : undefined;
+    return padre ? `${padre.nombre} · ${categoria.nombre}` : categoria.nombre;
+  };
   const [fecha, setFecha] = useState(hoyVE());
   const [proveedor, setProveedor] = useState('');
   const [recibidoPor, setRecibidoPor] = useState('');
@@ -895,7 +904,7 @@ export default function CompraMultipleModal({
                                 <span className={etiqueta}>Categoría (opcional)</span>
                                 <select className={campo} value={linea.categoriaId} onChange={(event) => cambiarLinea(linea.key, { categoriaId: event.target.value })}>
                                   <option value="">Sin categoría</option>
-                                  {categoriasProducto.map((categoria) => <option key={categoria.id} value={categoria.id}>{categoria.nombre}</option>)}
+                                  {categoriasProductoHoja.map((categoria) => <option key={categoria.id} value={categoria.id}>{etiquetaCategoriaProducto(categoria)}</option>)}
                                 </select>
                               </label>
                               <label>

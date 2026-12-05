@@ -22,6 +22,13 @@ const CSS = `
   .informe-tabla tr { break-inside: avoid; }
   .informe-tabla thead { display: table-header-group; }
   .informe-detalle > summary { margin: 6px 0 3px; }
+  .cierre-inventario { margin: 8px 0; }
+  .cierre-tarjetas { display: flex; gap: 6px; flex-wrap: wrap; margin: 5px 0; }
+  .cierre-tarjeta { border: 1px solid #c8b997; padding: 5px 7px; flex: 1; min-width: 130px; }
+  .cierre-total { border-top: 2px solid #947545; padding: 4px 0; margin-top: 4px; font-weight: bold; }
+  .cierre-inventario h4 { margin: 7px 0 3px; font-size: 12px; }
+  .cierre-inventario h5 { margin: 6px 0 2px; font-size: 11px; text-transform: uppercase; }
+  .cierre-inventario h6 { margin: 5px 0 2px; font-size: 10px; text-transform: uppercase; }
   .text-right { text-align: right; }
   .tabular-nums { font-variant-numeric: tabular-nums; white-space: nowrap; }
   .text-amber-800, .text-amber-900 { color: #794300; }

@@ -2,9 +2,11 @@ import type { ReactNode } from 'react';
 import type {
   EstadoPorMoneda, InformeMensualResponse, PendientePagoLinea, ResumenMoneda,
 } from '../services/reportesService';
+import type { CierreInventarioMoneda } from '../services/inventarioService';
 import { fmtFechaVE } from '../utils/fechas';
 import { fmtNumero, nombreMoneda } from '../utils/format';
 import { fmtCantidadHumana } from '../utils/cantidades';
+import CierreInventarioDetalle from './Inventario/CierreInventarioDetalle';
 
 export function nombreMesInforme(mes: string) {
   const fecha = new Date(`${mes}-01T12:00:00`);
@@ -47,9 +49,10 @@ function Cifra({ valor }: { valor: number | null | undefined }) {
   return <td className="text-right font-mono tabular-nums whitespace-nowrap">{monto(valor)}</td>;
 }
 
-function Vistazo({ fila, comparacion, onSelect, activa }: {
+function Vistazo({ fila, comparacion, inventario, onSelect, activa }: {
   fila: ResumenMoneda;
   comparacion?: ResumenMoneda;
+  inventario?: CierreInventarioMoneda;
   onSelect?: () => void;
   activa: boolean;
 }) {
@@ -60,6 +63,10 @@ function Vistazo({ fila, comparacion, onSelect, activa }: {
     { label: 'Por cobrar', valor: fila.por_cobrar },
     { label: 'Por pagar', valor: fila.por_pagar },
     { label: 'Resultado del mes', valor: fila.utilidad },
+    ...(inventario ? [
+      { label: 'Inventario a costo', valor: inventario.total_costo },
+      { label: 'Inventario a venta', valor: inventario.total_venta },
+    ] : []),
   ];
   return (
     <section className={`informe-vistazo rounded-2xl border bg-white p-4 ${
@@ -364,9 +371,13 @@ export default function InformeCierre({ informe, moneda, onMoneda, imprimir = fa
         </p>
       </div>
       <div className="informe-vistazos grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-        {filas.map((fila) => <Vistazo key={fila.moneda} fila={fila} activa={!imprimir && fila === activa}
-          comparacion={informe.comparacion?.por_moneda.find((r) => r.moneda === fila.moneda)}
-          onSelect={onMoneda ? () => onMoneda(fila.moneda) : undefined} />)}
+        {filas.map((fila) => {
+          const inventario = informe.cierre_inventario?.por_moneda.find((m) => m.moneda === fila.moneda);
+          return <Vistazo key={fila.moneda} fila={fila} activa={!imprimir && fila === activa}
+            comparacion={informe.comparacion?.por_moneda.find((r) => r.moneda === fila.moneda)}
+            inventario={inventario}
+            onSelect={onMoneda ? () => onMoneda(fila.moneda) : undefined} />;
+        })}
       </div>
       {detalle.map((fila) => {
         const estado = informe.estado_resultados_por_moneda.find((r) => r.moneda === fila.moneda);
@@ -374,6 +385,14 @@ export default function InformeCierre({ informe, moneda, onMoneda, imprimir = fa
           <section key={fila.moneda} className="informe-moneda space-y-4" aria-label={`Detalle en ${fila.moneda}`}>
             <h2 className="font-headline text-xl font-extrabold text-yeikar-neutral">Detalle · {nombreMoneda(fila.moneda)} ({fila.moneda})</h2>
             <Caja informe={informe} fila={fila} imprimir={imprimir} />
+            {informe.cierre_inventario && (
+              <Seccion
+                titulo="Cierre de inventario"
+                descripcion="Existencias de reventa y plásticos al corte, valorizadas a costo real y a precio de venta. Es informativo: no altera el corte manual del resultado."
+              >
+                <CierreInventarioDetalle cierre={informe.cierre_inventario} moneda={fila.moneda} />
+              </Seccion>
+            )}
             {estado && <Ventas estado={estado} informe={informe} imprimir={imprimir} detallado={detallado} />}
             <Cartera informe={informe} fila={fila} imprimir={imprimir} detallado={detallado} />
             <Gastos informe={informe} fila={fila} imprimir={imprimir} detallado={detallado} />

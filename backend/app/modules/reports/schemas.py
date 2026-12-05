@@ -4,6 +4,7 @@ from decimal import Decimal
 from datetime import date, datetime, time
 
 from app.modules.prestamos.schemas import CobroPrestamoCreate
+from app.modules.inventory.schemas import CierreInventarioResponse
 
 
 # ------------------------------------------------------------
@@ -616,6 +617,10 @@ class InformeMensualResponse(BaseModel):
     saldos_caja: List[LineaSaldoCajaInforme] = []
     # Desglose completo del estado de resultados por moneda (nativo).
     estado_resultados_por_moneda: List[EstadoPorMoneda] = []
+    # Cierre de inventario de reventa/plásticos al corte, valorizado a costo y
+    # venta en la moneda nativa de cada producto. Es informativo: NO altera el
+    # corte manual de inventario que alimenta la utilidad bruta.
+    cierre_inventario: Optional[CierreInventarioResponse] = None
     gastos_por_clasificacion: List[GrupoGastosMensual] = []
     cuentas_por_pagar: List[CuentaPorPagarMensual] = []
     comparacion: Optional[ComparacionMensual] = None

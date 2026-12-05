@@ -546,3 +546,63 @@ class CompraInventarioMultipleResponse(BaseModel):
     saldo_en_moneda_base: Decimal
     cuenta_por_pagar_id: Optional[int] = None
     lineas: List[CompraInventarioMultipleLineaResponse]
+
+
+# ---------------------------------------------------------------------------
+# Cierre de inventario (productos de reventa y plásticos) al corte del mes
+# ---------------------------------------------------------------------------
+class CierreInventarioItem(BaseModel):
+    producto_id: int
+    nombre: str
+    codigo: Optional[str] = None
+    categoria: str
+    subcategoria: Optional[str] = None
+    cantidad: Decimal
+    costo_unitario: Optional[Decimal] = None
+    valor_costo: Optional[Decimal] = None
+    precio_venta: Optional[Decimal] = None
+    valor_venta: Optional[Decimal] = None
+    sin_costo: bool = False
+    # COMPRA = último costo de una entrada; CATALOGO = respaldo del producto.
+    costo_origen: Optional[str] = None
+
+
+class CierreInventarioSubgrupo(BaseModel):
+    nombre: str
+    items: List[CierreInventarioItem]
+    unidades: Decimal = Decimal("0")
+    total_costo: Decimal = Decimal("0")
+    total_venta: Decimal = Decimal("0")
+    productos_sin_costo: int = 0
+
+
+class CierreInventarioGrupo(BaseModel):
+    nombre: str
+    subgrupos: List[CierreInventarioSubgrupo]
+    unidades: Decimal = Decimal("0")
+    total_costo: Decimal = Decimal("0")
+    total_venta: Decimal = Decimal("0")
+    productos_sin_costo: int = 0
+
+
+class CierreInventarioMoneda(BaseModel):
+    moneda: str
+    unidades: Decimal = Decimal("0")
+    total_costo: Decimal = Decimal("0")
+    total_venta: Decimal = Decimal("0")
+    productos_sin_costo: int = 0
+    grupos: List[CierreInventarioGrupo] = []
+
+
+class CierreInventarioResponse(BaseModel):
+    mes: str
+    desde: date
+    hasta: date
+    en_curso: bool
+    # Productos cuyo kardex replay no coincide con el stock real de hoy. Se
+    # avisa para revisarlos; el cierre del mes en curso usa el stock real.
+    diferencias_kardex: int = 0
+    productos_con_diferencia: List[str] = []
+    # Fecha del primer movimiento de productos (para explicar meses sin datos).
+    kardex_desde: Optional[date] = None
+    por_moneda: List[CierreInventarioMoneda] = []

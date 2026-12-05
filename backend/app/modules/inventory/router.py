@@ -10,6 +10,7 @@ from app.modules.users.router import get_current_user
 from app.modules.users.model import Usuario
 from app.modules.users.deps import es_admin_user, obtener_accesos_usuario, require_module
 from app.modules.inventory import service, schemas
+from app.modules.inventory import cierre as cierre_service
 
 router = APIRouter(prefix="/inventario", tags=["Inventario"], dependencies=[Depends(require_module('inventario'))])
 
@@ -168,6 +169,23 @@ def alertas_stock_productos(
     return service.obtener_alertas_stock_productos(db, umbral=Decimal(str(umbral)))
 
 
+@router.get("/cierre", response_model=schemas.CierreInventarioResponse)
+def obtener_cierre_inventario(
+    mes: str = Query(..., description="Mes del cierre en formato YYYY-MM"),
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(get_current_user),
+):
+    """Cierre de inventario de reventa y plásticos al último día del mes.
+
+    Reconstruye el stock desde el kardex (sin tocar existencias) y valoriza a
+    costo y a precio de venta, separado por moneda y por categoría.
+    """
+    try:
+        return cierre_service.obtener_cierre_inventario(db, mes)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
 @router.post("/producto/movimiento", response_model=schemas.MovimientoProductoResponse, status_code=201)
 def crear_movimiento_producto(
     movimiento: schemas.MovimientoProductoCreate,
@@ -216,7 +234,10 @@ def listar_categorias(
         query = query.filter(CategoriaInventario.tipo == tipo.upper())
     cats = query.order_by(CategoriaInventario.orden, CategoriaInventario.nombre).all()
     return [
-        {"id": c.id, "nombre": c.nombre, "tipo": c.tipo, "orden": c.orden}
+        {
+            "id": c.id, "nombre": c.nombre, "tipo": c.tipo, "orden": c.orden,
+            "parent_id": c.parent_id,
+        }
         for c in cats
     ]
 
@@ -234,20 +255,34 @@ def crear_categoria(
         raise HTTPException(status_code=400, detail="El nombre es obligatorio.")
     if tipo not in ("MATERIAL", "PRODUCTO"):
         raise HTTPException(status_code=400, detail="El tipo debe ser MATERIAL o PRODUCTO.")
+    parent_id = datos.get("parent_id")
+    parent_id = int(parent_id) if parent_id else None
+    if parent_id is not None:
+        padre = db.query(CategoriaInventario).filter(CategoriaInventario.id == parent_id).first()
+        if not padre:
+            raise HTTPException(status_code=400, detail="La categoría padre no existe.")
+        if padre.tipo != tipo:
+            raise HTTPException(status_code=400, detail="La categoría padre debe ser del mismo tipo.")
     existe = db.query(CategoriaInventario).filter(
-        CategoriaInventario.nombre == nombre, CategoriaInventario.tipo == tipo
+        CategoriaInventario.nombre == nombre,
+        CategoriaInventario.tipo == tipo,
+        CategoriaInventario.parent_id == parent_id,
     ).first()
     if existe:
         raise HTTPException(status_code=409, detail="Ya existe esa categoría.")
     cat = CategoriaInventario(
         nombre=nombre,
         tipo=tipo,
+        parent_id=parent_id,
         orden=int(datos.get("orden") or 0),
     )
     db.add(cat)
     db.commit()
     db.refresh(cat)
-    return {"id": cat.id, "nombre": cat.nombre, "tipo": cat.tipo, "orden": cat.orden}
+    return {
+        "id": cat.id, "nombre": cat.nombre, "tipo": cat.tipo, "orden": cat.orden,
+        "parent_id": cat.parent_id,
+    }
 
 
 # =========================================================================
