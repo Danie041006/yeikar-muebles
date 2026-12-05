@@ -449,6 +449,10 @@ export const inventarioService = {
     return respuesta.data;
   },
 
+  eliminarEntrada: async (id: number, motivo: string, version: number): Promise<void> => {
+    await api.delete(`/inventario/entradas/${id}`, { params: { motivo, version } });
+  },
+
   getKardexProducto: async (productoId: number, limit: number = 100): Promise<MovimientoProductoResponse[]> => {
     const response = await api.get<MovimientoProductoResponse[]>(`/inventario/movimientos/producto/${productoId}`, {
       params: { limit },

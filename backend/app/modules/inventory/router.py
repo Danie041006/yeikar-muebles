@@ -445,3 +445,34 @@ def corregir_entrada_inventario(
     except IntegrityError as e:
         db.rollback()
         raise HTTPException(status_code=409, detail="La entrada cambió mientras se corregía. Recarga y revisa los datos; no se aplicó la corrección.") from e
+
+
+@router.delete("/entradas/{compra_id}", status_code=204)
+def eliminar_entrada_inventario(
+    compra_id: int,
+    motivo: str = Query(..., min_length=3, max_length=500, description="Motivo de la eliminación"),
+    version: Optional[int] = Query(None, ge=1, description="Versión vista por el usuario"),
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(get_current_user),
+):
+    """Elimina una entrada agrupada y revierte stock, caja/gastos y deuda fiada.
+
+    Requiere Dueño/Administrador o Inventario en modo gestionar (Paola).
+    """
+    from app.modules.inventory.entrada_edicion import ConflictoEntrada, eliminar_entrada
+
+    try:
+        eliminar_entrada(db, compra_id, usuario=current_user, motivo=motivo, version=version)
+        db.commit()
+    except PermissionError as e:
+        db.rollback()
+        raise HTTPException(status_code=403, detail=str(e)) from e
+    except ConflictoEntrada as e:
+        db.rollback()
+        raise HTTPException(status_code=409, detail=str(e)) from e
+    except ValueError as e:
+        db.rollback()
+        raise HTTPException(status_code=400, detail=str(e)) from e
+    except IntegrityError as e:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="La entrada cambió mientras se eliminaba. Recarga y revisa los datos; no se eliminó nada.") from e
