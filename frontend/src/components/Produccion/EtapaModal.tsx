@@ -233,6 +233,7 @@ export default function EtapaModal({
   // en la lista precargada.
   const [materialSeleccionado, setMaterialSeleccionado] = useState<Material | null>(null);
   const [consumoSubmitting, setConsumoSubmitting] = useState(false);
+  const [manoObraSubmitting, setManoObraSubmitting] = useState(false);
   const [consumoAEliminar, setConsumoAEliminar] = useState<number | null>(null);
   const [manoObraAEliminar, setManoObraAEliminar] = useState<number | null>(null);
   const [consumoAConfirmar, setConsumoAConfirmar] = useState<ConsumoMaterial | null>(null);
@@ -648,8 +649,10 @@ export default function EtapaModal({
   // ── Mano de obra ──
   const handleAddManoObra = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (manoObraSubmitting) return;
     if (!newManoObra.empleado_id || !newManoObra.monto) return;
     try {
+      setManoObraSubmitting(true);
       await produccionService.registrarManoObra({
         etapa_produccion_id: stage.id,
         empleado_id: parseInt(newManoObra.empleado_id),
@@ -663,6 +666,8 @@ export default function EtapaModal({
       toast.success('Mano de obra registrada para la etapa.');
     } catch (error: any) {
       toast.error(error.response?.data?.detail || 'Error al registrar la mano de obra. La etapa debe estar EN PROCESO.');
+    } finally {
+      setManoObraSubmitting(false);
     }
   };
 
@@ -2066,10 +2071,10 @@ export default function EtapaModal({
                   )}
                   <button
                     type="submit"
-                    disabled={stage.estado !== 'EN_PROCESO'}
+                    disabled={stage.estado !== 'EN_PROCESO' || manoObraSubmitting}
                     className="w-full bg-yeikar-primary text-yeikar-neutral text-xs font-bold font-headline py-2.5 rounded-xl hover:bg-yeikar-primary-dark disabled:opacity-50 disabled:cursor-not-allowed transition-colors shadow-sm"
                   >
-                    + Agregar mano de obra a la etapa
+                    {manoObraSubmitting ? 'Guardando…' : '+ Agregar mano de obra a la etapa'}
                   </button>
                 </form>
                 </div>

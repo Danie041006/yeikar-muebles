@@ -535,6 +535,9 @@ export default function Cotizaciones() {
   const [showNuevoClienteModal, setShowNuevoClienteModal] = useState(false);
   const [ncForm, setNcForm] = useState({ nombre: '', telefono: '', cedula: '', direccion: '', ciudad: '', estado: '', observaciones: '' });
   const [savingNc, setSavingNc] = useState(false);
+  // Guardado de la cotización completa (crear/actualizar): evita que un doble
+  // clic cree dos cotizaciones idénticas.
+  const [savingQuote, setSavingQuote] = useState(false);
 
   // Modal de personalización de receta ad-hoc por renglón
   const [showPersonalizarModal, setShowPersonalizarModal] = useState(false);
@@ -1590,6 +1593,7 @@ export default function Cotizaciones() {
 
   const handleSaveQuote = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (savingQuote) return;
     setErrorForm('');
     if (!selectedClientId) {
       setErrorForm('Por favor selecciona un cliente.');
@@ -1848,6 +1852,7 @@ export default function Cotizaciones() {
     };
 
     try {
+      setSavingQuote(true);
       if (editingQuote) {
         await cotizacionService.update(editingQuote.id, quoteData);
       } else {
@@ -1858,6 +1863,8 @@ export default function Cotizaciones() {
     } catch (err) {
       console.error(err);
       setErrorForm(String((err as any)?.response?.data?.detail || 'Error al guardar la cotización.'));
+    } finally {
+      setSavingQuote(false);
     }
   };
 
@@ -3372,15 +3379,17 @@ export default function Cotizaciones() {
                 <button
                   type="button"
                   onClick={() => setIsFormOpen(false)}
-                  className="px-4 py-2 border border-yeikar-secondary-light/20 hover:bg-yeikar-tertiary/20 rounded-lg text-sm font-headline"
+                  disabled={savingQuote}
+                  className="px-4 py-2 border border-yeikar-secondary-light/20 hover:bg-yeikar-tertiary/20 rounded-lg text-sm font-headline disabled:opacity-50"
                 >
                   Cancelar
                 </button>
                 <button
                   type="submit"
-                  className="px-5 py-2 bg-yeikar-primary text-yeikar-neutral font-bold rounded-lg shadow-md hover:bg-yeikar-primary-light transition-all text-sm font-headline"
+                  disabled={savingQuote}
+                  className="px-5 py-2 bg-yeikar-primary text-yeikar-neutral font-bold rounded-lg shadow-md hover:bg-yeikar-primary-light transition-all text-sm font-headline disabled:opacity-50 disabled:cursor-not-allowed"
                 >
-                  {editingQuote ? 'Actualizar' : 'Guardar Cotización'}
+                  {savingQuote ? 'Guardando...' : editingQuote ? 'Actualizar' : 'Guardar Cotización'}
                 </button>
               </div>
             </form>

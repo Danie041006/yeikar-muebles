@@ -100,14 +100,17 @@ export default function Cuentas() {
   const [showCuentaModal, setShowCuentaModal] = useState(false);
   const [editCuenta, setEditCuenta] = useState<MetodoCaja | null>(null);
   const [cuentaForm, setCuentaForm] = useState<{ nombre: string; codigo: string; orden: number; moneda_id: number | null }>({ nombre: '', codigo: '', orden: 1, moneda_id: null });
+  const [guardandoCuenta, setGuardandoCuenta] = useState(false);
 
   const [showMovModal, setShowMovModal] = useState(false);
   const [editMov, setEditMov] = useState<MovimientoCaja | null>(null);
   const [movForm, setMovForm] = useState(emptyMovForm());
+  const [guardandoMov, setGuardandoMov] = useState(false);
 
   const [showTransferModal, setShowTransferModal] = useState(false);
   const [transferForm, setTransferForm] = useState(emptyTransferForm());
   const [transferTasaManual, setTransferTasaManual] = useState(false);
+  const [guardandoTransferencia, setGuardandoTransferencia] = useState(false);
 
   const [filtroCuenta, setFiltroCuenta] = useState<number | ''>('');
   const [filtroTipo, setFiltroTipo] = useState('');
@@ -222,6 +225,7 @@ export default function Cuentas() {
   };
 
   const guardarCuenta = async () => {
+    if (guardandoCuenta) return;
     if (!cuentaForm.nombre.trim() || !cuentaForm.codigo.trim()) {
       setError('Nombre y código son obligatorios.');
       return;
@@ -230,6 +234,8 @@ export default function Cuentas() {
       setError('Selecciona la moneda de la cuenta.');
       return;
     }
+    setError('');
+    setGuardandoCuenta(true);
     try {
       if (editCuenta) {
         await cuentasService.actualizarCuenta(editCuenta.id, {
@@ -250,6 +256,8 @@ export default function Cuentas() {
       cargarTodo();
     } catch (e: any) {
       setError(e?.response?.data?.detail ?? 'Error al guardar la cuenta.');
+    } finally {
+      setGuardandoCuenta(false);
     }
   };
 
@@ -287,6 +295,7 @@ export default function Cuentas() {
   };
 
   const guardarMovimiento = async () => {
+    if (guardandoMov) return;
     const monto = parseMontoInput(movForm.monto);
     if (!movForm.metodo_caja_id || !Number.isFinite(monto) || monto <= 0) {
       setError('Cuenta y monto son obligatorios (mayor a 0).');
@@ -345,6 +354,7 @@ export default function Cuentas() {
       ...(cobro ? { cobro_prestamo: cobro } : {}),
     };
     try {
+      setGuardandoMov(true);
       if (editMov) {
         await cuentasService.actualizarMovimiento(editMov.id, payload);
       } else {
@@ -354,6 +364,8 @@ export default function Cuentas() {
       cargarTodo();
     } catch (e: any) {
       setError(e?.response?.data?.detail ?? 'Error al guardar el movimiento.');
+    } finally {
+      setGuardandoMov(false);
     }
   };
 
@@ -505,6 +517,7 @@ export default function Cuentas() {
   };
 
   const guardarTransferencia = async () => {
+    if (guardandoTransferencia) return;
     if (!transferForm.cuenta_origen_id || !transferForm.cuenta_destino_id) {
       setError('Selecciona la cuenta de origen y la de destino.');
       return;
@@ -546,11 +559,14 @@ export default function Cuentas() {
       concepto: transferForm.concepto.trim() || null,
     };
     try {
+      setGuardandoTransferencia(true);
       await cuentasService.transferir(payload);
       setShowTransferModal(false);
       cargarTodo();
     } catch (e: any) {
       setError(e?.response?.data?.detail ?? 'Error al registrar la transferencia.');
+    } finally {
+      setGuardandoTransferencia(false);
     }
   };
 
@@ -897,8 +913,8 @@ export default function Cuentas() {
         size="md"
         footer={
           <>
-            <Button variant="outline" onClick={() => setShowCuentaModal(false)}>Cancelar</Button>
-            <Button onClick={guardarCuenta}>Guardar Cuenta</Button>
+            <Button variant="outline" onClick={() => setShowCuentaModal(false)} disabled={guardandoCuenta}>Cancelar</Button>
+            <Button onClick={guardarCuenta} loading={guardandoCuenta}>Guardar Cuenta</Button>
           </>
         }
       >
@@ -947,8 +963,8 @@ export default function Cuentas() {
         size="xl"
         footer={
           <>
-            <Button variant="outline" onClick={() => setShowMovModal(false)}>Cancelar</Button>
-            <Button onClick={guardarMovimiento}>Guardar Movimiento</Button>
+            <Button variant="outline" onClick={() => setShowMovModal(false)} disabled={guardandoMov}>Cancelar</Button>
+            <Button onClick={guardarMovimiento} loading={guardandoMov}>Guardar Movimiento</Button>
           </>
         }
       >
@@ -1196,8 +1212,8 @@ export default function Cuentas() {
         size="lg"
         footer={
           <>
-            <Button variant="outline" onClick={() => setShowTransferModal(false)}>Cancelar</Button>
-            <Button onClick={guardarTransferencia}>Transferir</Button>
+            <Button variant="outline" onClick={() => setShowTransferModal(false)} disabled={guardandoTransferencia}>Cancelar</Button>
+            <Button onClick={guardarTransferencia} loading={guardandoTransferencia}>Transferir</Button>
           </>
         }
       >
@@ -1668,8 +1684,9 @@ export default function Cuentas() {
         confirmLabel="Eliminar"
         onConfirm={() => {
           if (!confirmAccion) return;
-          if (confirmAccion.tipo === 'cuenta') eliminarCuenta(confirmAccion.id);
-          else eliminarMovimiento(confirmAccion.id);
+          return confirmAccion.tipo === 'cuenta'
+            ? eliminarCuenta(confirmAccion.id)
+            : eliminarMovimiento(confirmAccion.id);
         }}
         onCancel={() => setConfirmAccion(null)}
       />

@@ -20,6 +20,7 @@ export default function MisDespachos() {
   const [confirmEntregaId, setConfirmEntregaId] = useState<number | null>(null);
   const [failingEnvio, setFailingEnvio] = useState<EnvioReparto | null>(null);
   const [fallaObservaciones, setFallaObservaciones] = useState('');
+  const [guardandoFalla, setGuardandoFalla] = useState(false);
 
   const fetchEnvios = async () => {
     try {
@@ -84,8 +85,9 @@ export default function MisDespachos() {
 
   const handleFallaSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!failingEnvio) return;
+    if (!failingEnvio || guardandoFalla) return;
     try {
+      setGuardandoFalla(true);
       await envioService.update(failingEnvio.id, {
         estado: 'FALLIDO',
         observaciones: fallaObservaciones || 'La entrega falló en ruta.',
@@ -96,6 +98,8 @@ export default function MisDespachos() {
     } catch (error) {
       console.error('Error reportando falla:', error);
       toast.error('No se pudo reportar la falla.');
+    } finally {
+      setGuardandoFalla(false);
     }
   };
 
@@ -373,15 +377,17 @@ export default function MisDespachos() {
                 <button
                   type="button"
                   onClick={() => setFailingEnvio(null)}
-                  className="px-4 py-2 rounded-xl text-sm font-bold text-yeikar-neutral/60 hover:bg-yeikar-tertiary transition-colors"
+                  disabled={guardandoFalla}
+                  className="px-4 py-2 rounded-xl text-sm font-bold text-yeikar-neutral/60 hover:bg-yeikar-tertiary transition-colors disabled:opacity-50"
                 >
                   Cancelar
                 </button>
                 <button
                   type="submit"
-                  className="bg-red-500 hover:bg-red-600 text-white px-4 py-2 rounded-xl text-sm font-bold shadow-sm transition-all"
+                  disabled={guardandoFalla}
+                  className="bg-red-500 hover:bg-red-600 text-white px-4 py-2 rounded-xl text-sm font-bold shadow-sm transition-all disabled:opacity-50 disabled:cursor-not-allowed"
                 >
-                  Registrar Falla
+                  {guardandoFalla ? 'Registrando...' : 'Registrar Falla'}
                 </button>
               </div>
             </form>

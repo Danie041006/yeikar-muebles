@@ -35,6 +35,7 @@ export default function EstructuraCostosEditor({
   const [newMatCost, setNewMatCost] = useState('0');
   const [newMatUnit, setNewMatUnit] = useState('');
   const [modalSection, setModalSection] = useState<string | null>(null);
+  const [savingMaterial, setSavingMaterial] = useState(false);
 
   // Buscar en inventario al escribir
   useEffect(() => {
@@ -206,9 +207,11 @@ export default function EstructuraCostosEditor({
   // Guardar nuevo material en inventario e insertarlo
   const handleCreateMaterial = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (savingMaterial) return;
     if (!newMatName.trim() || !modalSection) return;
 
     try {
+      setSavingMaterial(true);
       const mat = await productosService.crearMaterial({
         nombre: newMatName.toUpperCase().trim(),
         costo_base: parseFloat(newMatCost) || 0,
@@ -240,6 +243,8 @@ export default function EstructuraCostosEditor({
       setActiveSearchSection(null);
     } catch (err) {
       toast.error('Error al crear el material en el inventario. Asegúrese de que el nombre sea único.');
+    } finally {
+      setSavingMaterial(false);
     }
   };
 
@@ -659,15 +664,17 @@ export default function EstructuraCostosEditor({
                 <button
                   type="button"
                   onClick={() => setIsModalOpen(false)}
-                  className="flex-1 py-2.5 border border-gray-300 text-gray-600 rounded-xl font-medium text-sm hover:bg-gray-50 transition-all"
+                  disabled={savingMaterial}
+                  className="flex-1 py-2.5 border border-gray-300 text-gray-600 rounded-xl font-medium text-sm hover:bg-gray-50 transition-all disabled:opacity-50"
                 >
                   Cancelar
                 </button>
                 <button
                   type="submit"
-                  className="flex-1 py-2.5 bg-emerald-600 text-white rounded-xl font-bold text-sm hover:bg-emerald-700 transition-all shadow-sm"
+                  disabled={savingMaterial}
+                  className="flex-1 py-2.5 bg-emerald-600 text-white rounded-xl font-bold text-sm hover:bg-emerald-700 transition-all shadow-sm disabled:opacity-50 disabled:cursor-not-allowed"
                 >
-                  Confirmar y Guardar
+                  {savingMaterial ? 'Guardando…' : 'Confirmar y Guardar'}
                 </button>
               </div>
             </form>

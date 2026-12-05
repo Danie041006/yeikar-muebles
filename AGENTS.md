@@ -47,6 +47,7 @@ Axios interceptor (`src/services/api.ts`) auto-attaches JWT, handles 401 → ref
 - **Pages**: `src/pages/*.tsx`, one per route. Routes defined in `src/App.tsx` with `<PrivateRoute>` + `<DashboardLayout>`
 - **Build**: `npm run build` runs `tsc --noEmit` then `vite build`. TypeScript strict mode.
 - **Dev**: `npm run dev` — esbuild for TS, no separate typecheck step in dev
+- **Doble clic / doble envío**: `components/ui/Button.tsx` bloquea la acción mientras la promesa que devuelve `onClick` esté pendiente. Los formularios con `<button type="submit">` nativo no pasan por ese candado: su handler debe llevar un estado `guardando`/`saving` y el botón `disabled={guardando}` (patrón en Cuentas, Clientes, Cotizaciones, Productos e Inventario).
 
 ## Backend conventions
 

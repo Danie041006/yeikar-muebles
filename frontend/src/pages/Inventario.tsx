@@ -438,6 +438,7 @@ export default function Inventario() {
     moneda_id: '', // string para SearchSelect; default USD cuando cargan las monedas
   });
   const [savingProducto, setSavingProducto] = useState(false);
+  const [savingMaterial, setSavingMaterial] = useState(false);
   const [fotoProducto, setFotoProducto] = useState<File | null>(null);
   const [fotoProductoPreview, setFotoProductoPreview] = useState<string | null>(null);
 
@@ -676,9 +677,11 @@ export default function Inventario() {
 
   const handleCreateMaterial = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (savingMaterial) return;
     if (!newMaterial.nombre.trim() || !newMaterial.unidad_medida_id) return;
 
     try {
+      setSavingMaterial(true);
       await api.post('/material/', {
         nombre: newMaterial.nombre.toUpperCase().trim(),
         costo_base: newMaterial.costo_base ? parseFloat(newMaterial.costo_base) : 0.0,
@@ -699,6 +702,8 @@ export default function Inventario() {
       toast.success('Insumo registrado.');
     } catch (error: any) {
       toast.error(extractErrorMessage(error, 'Error al crear el insumo.'));
+    } finally {
+      setSavingMaterial(false);
     }
   };
 
@@ -4725,8 +4730,8 @@ export default function Inventario() {
                 )}
               </div>
               <div className="flex gap-3 pt-3 border-t border-yeikar-secondary-light/5">
-                <button type="button" onClick={() => setShowMaterialModal(false)} className="flex-1 py-2.5 bg-yeikar-tertiary hover:bg-yeikar-secondary-light/15 text-yeikar-secondary rounded-xl font-bold font-headline text-sm transition-colors">Cancelar</button>
-                <button type="submit" className="flex-1 py-2.5 bg-yeikar-primary hover:bg-yeikar-primary-dark text-yeikar-neutral rounded-xl font-bold font-headline text-sm transition-all">Crear Insumo</button>
+                <button type="button" onClick={() => setShowMaterialModal(false)} disabled={savingMaterial} className="flex-1 py-2.5 bg-yeikar-tertiary hover:bg-yeikar-secondary-light/15 text-yeikar-secondary rounded-xl font-bold font-headline text-sm transition-colors disabled:opacity-50">Cancelar</button>
+                <button type="submit" disabled={savingMaterial} className="flex-1 py-2.5 bg-yeikar-primary hover:bg-yeikar-primary-dark text-yeikar-neutral rounded-xl font-bold font-headline text-sm transition-all disabled:opacity-50 disabled:cursor-not-allowed">{savingMaterial ? 'Creando...' : 'Crear Insumo'}</button>
               </div>
             </form>
           </div>

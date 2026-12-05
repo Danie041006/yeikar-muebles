@@ -70,6 +70,9 @@ export default function Productos() {
   const [showMaterialDropdown, setShowMaterialDropdown] = useState(false);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
+  // Candado compartido de los formularios de producto/receta/estructura:
+  // evita crear dos veces el mismo registro por doble clic.
+  const [guardandoForm, setGuardandoForm] = useState(false);
 
   // Filtros de navegación por Origen y Subcategorías
   const [tipoOrigenFiltro, setTipoOrigenFiltro] = useState<'TODOS' | 'FABRICADOS' | 'REVENTA'>('TODOS');
@@ -443,6 +446,7 @@ export default function Productos() {
 
   const handleProductSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (guardandoForm) return;
     if (!productForm.nombre || !productForm.tipo_producto_id) return;
     const body = {
       nombre: productForm.nombre,
@@ -459,6 +463,7 @@ export default function Productos() {
       es_colchon: productForm.es_colchon,
     };
     try {
+      setGuardandoForm(true);
       let productoId: number;
       if (productForm.id) {
         await productosService.actualizarProducto(productForm.id, body);
@@ -500,6 +505,7 @@ export default function Productos() {
     } catch (error) {
       console.error('Error saving product:', error);
     } finally {
+      setGuardandoForm(false);
       setSubiendoFoto(false);
     }
   };
@@ -553,6 +559,7 @@ export default function Productos() {
 
   const handleRecipeSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (guardandoForm) return;
     if (!selectedProduct || !recipeForm.material_id || !recipeForm.cantidad_base) return;
     const esCorte = recipeForm.tipo_escala === 'CORTE';
     if (esCorte && (!recipeForm.ancho_corte_cm || !recipeForm.largo_corte_cm)) {
@@ -578,6 +585,7 @@ export default function Productos() {
       seccion: recipeForm.seccion,
     };
     try {
+      setGuardandoForm(true);
       if (recipeForm.id) {
         await productosService.actualizarMaterialReceta(recipeForm.id, body);
       } else {
@@ -587,6 +595,8 @@ export default function Productos() {
       handleOpenRecipe(selectedProduct);
     } catch (error) {
       console.error('Error saving recipe item:', error);
+    } finally {
+      setGuardandoForm(false);
     }
   };
 
@@ -625,8 +635,10 @@ export default function Productos() {
   };
 
   const handleCreateSection = async () => {
+    if (guardandoForm) return;
     if (!selectedProduct || !sectionForm.baseTipo) return;
     try {
+      setGuardandoForm(true);
       const seccion = await productosService.crearSeccion({
         producto_id: selectedProduct.id,
         nombre: sectionForm.baseTipo + (sectionForm.nombre ? ` (${sectionForm.nombre.trim()})` : ''),
@@ -639,6 +651,8 @@ export default function Productos() {
     } catch (error) {
       console.error('Error creating section:', error);
       toast.error('Error al crear la sección');
+    } finally {
+      setGuardandoForm(false);
     }
   };
 
@@ -662,8 +676,10 @@ export default function Productos() {
 
   const handleCreateElement = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (guardandoForm) return;
     if (!selectedProduct || !elementSectionId || !elementForm.nombre_insumo_original.trim()) return;
     try {
+      setGuardandoForm(true);
       await productosService.crearElementoSeccion({
         seccion_id: elementSectionId,
         nombre_insumo_original: elementForm.nombre_insumo_original.trim(),
@@ -679,6 +695,8 @@ export default function Productos() {
     } catch (error) {
       console.error('Error creating element:', error);
       toast.error('Error al crear el insumo');
+    } finally {
+      setGuardandoForm(false);
     }
   };
 
@@ -772,8 +790,10 @@ export default function Productos() {
 
   const handleCreateCostoProduccion = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (guardandoForm) return;
     if (!selectedProduct || !costoProduccionSectionId || !costoProduccionForm.nombre.trim()) return;
     try {
+      setGuardandoForm(true);
       await productosService.crearCostoProduccion({
         seccion_id: costoProduccionSectionId,
         nombre: costoProduccionForm.nombre.trim(),
@@ -787,12 +807,16 @@ export default function Productos() {
     } catch (error) {
       console.error('Error creating costo produccion:', error);
       toast.error('Error al crear el costo de producción');
+    } finally {
+      setGuardandoForm(false);
     }
   };
 
   const handleEditCostoProduccion = async () => {
+    if (guardandoForm) return;
     if (!selectedProduct || !editingCostoProduccionId) return;
     try {
+      setGuardandoForm(true);
       await productosService.actualizarCostoProduccion(editingCostoProduccionId, {
         nombre: costoProduccionForm.nombre.trim() || undefined,
         porcentaje: costoProduccionForm.porcentaje ? parseFloat(costoProduccionForm.porcentaje) : null,
@@ -805,6 +829,8 @@ export default function Productos() {
     } catch (error) {
       console.error('Error editing costo produccion:', error);
       toast.error('Error al actualizar el costo de producción');
+    } finally {
+      setGuardandoForm(false);
     }
   };
 
@@ -828,8 +854,10 @@ export default function Productos() {
 
   const handleSavePolitica = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (guardandoForm) return;
     if (!selectedProduct || !editingPoliticaSeccionId) return;
     try {
+      setGuardandoForm(true);
       await productosService.actualizarPoliticaSeccion(editingPoliticaSeccionId, {
         pct_gastos_seccion: politicaForm.pct_gastos_seccion ? parseFloat(politicaForm.pct_gastos_seccion) : undefined,
         pct_trabajadores: politicaForm.pct_trabajadores ? parseFloat(politicaForm.pct_trabajadores) : null,
@@ -841,6 +869,8 @@ export default function Productos() {
     } catch (error) {
       console.error('Error actualizando política:', error);
       toast.error('Error al guardar la política de la sección');
+    } finally {
+      setGuardandoForm(false);
     }
   };
 
@@ -2026,8 +2056,8 @@ export default function Productos() {
                 >
                   Cancelar
                 </button>
-                <button type="submit" className="bg-yeikar-primary text-yeikar-neutral px-5 py-2 rounded-xl text-sm font-bold shadow-sm hover:shadow transition-all">
-                  {productForm.id ? 'Guardar Cambios' : 'Crear Mueble '}
+                <button type="submit" disabled={guardandoForm} className="bg-yeikar-primary text-yeikar-neutral px-5 py-2 rounded-xl text-sm font-bold shadow-sm hover:shadow transition-all disabled:opacity-50 disabled:cursor-not-allowed">
+                  {guardandoForm ? 'Guardando…' : productForm.id ? 'Guardar Cambios' : 'Crear Mueble '}
                 </button>
               </div>
             </form>
@@ -2275,8 +2305,8 @@ export default function Productos() {
                 <button type="button" onClick={() => setShowRecipeModal(false)} className="px-4 py-2 rounded-xl text-sm font-bold text-yeikar-neutral/60 hover:bg-yeikar-tertiary transition-colors">
                   Cancelar
                 </button>
-                <button type="submit" className="bg-yeikar-secondary text-white px-5 py-2 rounded-xl text-sm font-bold shadow-sm hover:shadow transition-all">
-                  {recipeForm.id ? 'Guardar' : 'Agregar Material'}
+                <button type="submit" disabled={guardandoForm} className="bg-yeikar-secondary text-white px-5 py-2 rounded-xl text-sm font-bold shadow-sm hover:shadow transition-all disabled:opacity-50 disabled:cursor-not-allowed">
+                  {guardandoForm ? 'Guardando…' : recipeForm.id ? 'Guardar' : 'Agregar Material'}
                 </button>
               </div>
             </form>
@@ -2359,8 +2389,8 @@ export default function Productos() {
                 <button type="button" onClick={() => setShowSectionModal(false)} className="px-4 py-2 rounded-xl text-sm font-bold text-yeikar-neutral/60 hover:bg-yeikar-tertiary transition-colors">
                   Cancelar
                 </button>
-                <button type="submit" className="bg-yeikar-primary text-yeikar-neutral px-5 py-2 rounded-xl text-sm font-bold shadow-sm hover:shadow transition-all">
-                  Crear Sección
+                <button type="submit" disabled={guardandoForm} className="bg-yeikar-primary text-yeikar-neutral px-5 py-2 rounded-xl text-sm font-bold shadow-sm hover:shadow transition-all disabled:opacity-50 disabled:cursor-not-allowed">
+                  {guardandoForm ? 'Creando…' : 'Crear Sección'}
                 </button>
               </div>
             </form>
@@ -2536,8 +2566,8 @@ export default function Productos() {
                 <button type="button" onClick={() => setShowElementModal(false)} className="px-4 py-2 rounded-xl text-sm font-bold text-yeikar-neutral/60 hover:bg-yeikar-tertiary transition-colors">
                   Cancelar
                 </button>
-                <button type="submit" className="bg-yeikar-secondary text-white px-5 py-2 rounded-xl text-sm font-bold shadow-sm hover:shadow transition-all">
-                  Agregar Insumo
+                <button type="submit" disabled={guardandoForm} className="bg-yeikar-secondary text-white px-5 py-2 rounded-xl text-sm font-bold shadow-sm hover:shadow transition-all disabled:opacity-50 disabled:cursor-not-allowed">
+                  {guardandoForm ? 'Agregando…' : 'Agregar Insumo'}
                 </button>
               </div>
             </form>
@@ -2609,9 +2639,10 @@ export default function Productos() {
                 </button>
                 <button
                   type="submit"
-                  className="bg-yeikar-secondary text-white px-5 py-2 rounded-xl text-sm font-bold shadow-sm hover:shadow transition-all"
+                  disabled={guardandoForm}
+                  className="bg-yeikar-secondary text-white px-5 py-2 rounded-xl text-sm font-bold shadow-sm hover:shadow transition-all disabled:opacity-50 disabled:cursor-not-allowed"
                 >
-                  Guardar
+                  {guardandoForm ? 'Guardando…' : 'Guardar'}
                 </button>
               </div>
             </form>
@@ -2672,8 +2703,8 @@ export default function Productos() {
                 <button type="button" onClick={() => { setShowCostoProduccionModal(false); setEditingCostoProduccionId(null); setCostoProduccionForm({ nombre: '', porcentaje: '', costo_base: '' }); }} className="px-4 py-2 rounded-xl text-sm font-bold text-yeikar-neutral/60 hover:bg-yeikar-tertiary transition-colors">
                   Cancelar
                 </button>
-                <button type="submit" className="bg-yeikar-secondary text-white px-5 py-2 rounded-xl text-sm font-bold shadow-sm hover:shadow transition-all">
-                  {editingCostoProduccionId ? 'Guardar' : 'Agregar'}
+                <button type="submit" disabled={guardandoForm} className="bg-yeikar-secondary text-white px-5 py-2 rounded-xl text-sm font-bold shadow-sm hover:shadow transition-all disabled:opacity-50 disabled:cursor-not-allowed">
+                  {guardandoForm ? 'Guardando…' : editingCostoProduccionId ? 'Guardar' : 'Agregar'}
                 </button>
               </div>
             </form>

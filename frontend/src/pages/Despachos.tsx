@@ -37,6 +37,8 @@ export default function Despachos() {
   // Fallido Form state
   const [failingEnvio, setFailingEnvio] = useState<Envio | null>(null);
   const [fallaObservaciones, setFallaObservaciones] = useState('');
+  const [guardandoAsignacion, setGuardandoAsignacion] = useState(false);
+  const [guardandoFalla, setGuardandoFalla] = useState(false);
   
   // Guía de Despacho PDF state
   const [selectedEnvioForGuia, setSelectedEnvioForGuia] = useState<Envio | null>(null);
@@ -166,7 +168,7 @@ export default function Despachos() {
   };
   const handleAssignSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!assigningEnvio) return;
+    if (!assigningEnvio || guardandoAsignacion) return;
     const data: EnvioUpdate = {
       empleado_id: selectedEmpleadoId ? parseInt(selectedEmpleadoId) : null,
       direccion_entrega: direccionEntrega || null,
@@ -178,6 +180,7 @@ export default function Despachos() {
       fecha_salida: ahoraVE(),
     };
     try {
+      setGuardandoAsignacion(true);
       await envioService.update(assigningEnvio.id, data);
       toast.success('¡Envío asignado y puesto en tránsito con éxito!');
       setAssigningEnvio(null);
@@ -185,6 +188,8 @@ export default function Despachos() {
     } catch (error) {
       console.error('Error dispatching shipment:', error);
       toast.error('Ocurrió un error al registrar el despacho.');
+    } finally {
+      setGuardandoAsignacion(false);
     }
   };
   const handleConfirmEntrega = (envioId: number) => {
@@ -212,12 +217,13 @@ export default function Despachos() {
   };
   const handleFallaSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!failingEnvio) return;
+    if (!failingEnvio || guardandoFalla) return;
     const data: EnvioUpdate = {
       estado: 'FALLIDO',
       observaciones: fallaObservaciones || 'La entrega falló en ruta.'
     };
     try {
+      setGuardandoFalla(true);
       await envioService.update(failingEnvio.id, data);
       toast.success('Envío reportado como fallido.');
       setFailingEnvio(null);
@@ -225,6 +231,8 @@ export default function Despachos() {
     } catch (error) {
       console.error('Error failing shipment:', error);
       toast.error('Error al reportar la falla.');
+    } finally {
+      setGuardandoFalla(false);
     }
   };
   const handleReProgramar = (envioId: number) => {
@@ -628,15 +636,17 @@ export default function Despachos() {
                 <button
                   type="button"
                   onClick={() => setAssigningEnvio(null)}
-                  className="px-4 py-2 rounded-xl text-sm font-bold text-yeikar-neutral/60 hover:bg-yeikar-tertiary transition-colors"
+                  disabled={guardandoAsignacion}
+                  className="px-4 py-2 rounded-xl text-sm font-bold text-yeikar-neutral/60 hover:bg-yeikar-tertiary transition-colors disabled:opacity-50"
                 >
                   Cancelar
                 </button>
                 <button
                   type="submit"
-                  className="bg-yeikar-primary text-yeikar-neutral px-4 py-2 rounded-xl text-sm font-bold shadow-sm hover:shadow transition-all"
+                  disabled={guardandoAsignacion}
+                  className="bg-yeikar-primary text-yeikar-neutral px-4 py-2 rounded-xl text-sm font-bold shadow-sm hover:shadow transition-all disabled:opacity-50 disabled:cursor-not-allowed"
                 >
-                  Despachar y Salir 
+                  {guardandoAsignacion ? 'Despachando...' : 'Despachar y Salir'}
                 </button>
               </div>
             </form>
@@ -666,15 +676,17 @@ export default function Despachos() {
                 <button
                   type="button"
                   onClick={() => setFailingEnvio(null)}
-                  className="px-4 py-2 rounded-xl text-sm font-bold text-yeikar-neutral/60 hover:bg-yeikar-tertiary transition-colors"
+                  disabled={guardandoFalla}
+                  className="px-4 py-2 rounded-xl text-sm font-bold text-yeikar-neutral/60 hover:bg-yeikar-tertiary transition-colors disabled:opacity-50"
                 >
                   Cancelar
                 </button>
                 <button
                   type="submit"
-                  className="bg-red-500 hover:bg-red-600 text-white px-4 py-2 rounded-xl text-sm font-bold shadow-sm transition-all"
+                  disabled={guardandoFalla}
+                  className="bg-red-500 hover:bg-red-600 text-white px-4 py-2 rounded-xl text-sm font-bold shadow-sm transition-all disabled:opacity-50 disabled:cursor-not-allowed"
                 >
-                  Registrar Falla 
+                  {guardandoFalla ? 'Registrando...' : 'Registrar Falla'}
                 </button>
               </div>
             </form>

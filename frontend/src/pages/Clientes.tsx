@@ -34,6 +34,7 @@ export default function Clientes() {
   const [pendingDeleteId, setPendingDeleteId] = useState<number | null>(null);
 
   // Form State
+  const [guardando, setGuardando] = useState(false);
   const [formData, setFormData] = useState<ClientCreate>({
     nombre: '',
     cedula: '',
@@ -101,6 +102,7 @@ export default function Clientes() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (guardando) return;
     setError('');
     if (!formData.nombre.trim()) {
       setError('El nombre del cliente es obligatorio');
@@ -123,6 +125,7 @@ export default function Clientes() {
     };
 
     try {
+      setGuardando(true);
       if (editingClient) {
         await clienteService.update(editingClient.id, payload);
       } else {
@@ -134,6 +137,8 @@ export default function Clientes() {
       console.error(err);
       const detail = err?.response?.data?.detail;
       setError(typeof detail === 'string' ? detail : 'Ocurrió un error al guardar el cliente.');
+    } finally {
+      setGuardando(false);
     }
   };
 
@@ -310,10 +315,10 @@ export default function Clientes() {
         size="lg"
         footer={
           <>
-            <Button variant="outline" onClick={() => setIsModalOpen(false)}>
+            <Button variant="outline" onClick={() => setIsModalOpen(false)} disabled={guardando}>
               Cancelar
             </Button>
-            <Button type="submit" form="cliente-form">
+            <Button type="submit" form="cliente-form" loading={guardando}>
               Guardar
             </Button>
           </>
